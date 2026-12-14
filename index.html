@@ -175,11 +175,11 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const PTCG='https://api.pokemontcg.io/v2', PPT='https://www.pokemonpricetracker.com/api/v2';
+const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2';
 const K={cards:'cv.cards',hist:'cv.history',set:'cv.settings',last:'cv.lastRefresh'};
 const load=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('Could not save on this device')}};
-let cards=load(K.cards,[]), hist=load(K.hist,{}), settings=load(K.set,{ptcgKey:'',pptKey:''}), range=load('cv.range','3M');
+let cards=load(K.cards,[]), hist=load(K.hist,{}), settings=load(K.set,{pptKey:''}), range=load('cv.range','3M');
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>n==null||isNaN(n)?'—':'$'+Number(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -215,7 +215,7 @@ function renderList(){
   if(!cards.length){$('list').innerHTML='<div class="empty" style="grid-column:1/-1"><b>No cards yet</b>Tap “+ Add card”, search a name like “Charizard”, and pick your printing.</div>';return}
   $('list').innerHTML=a.map(c=>{
     const u=unit(c), d=c.prevUnit!=null&&u!=null?u-c.prevUnit:null;
-    const tag=c.graded?`<span class="tag">${esc(c.graded.grader)} ${esc(c.graded.grade)}</span>`:`<span class="tag raw">${esc(VNAMES[c.variant]||c.variant||'Raw')}</span>`;
+    const tag=c.graded?`<span class="tag">${esc(c.graded.grader)} ${esc(c.graded.grade)}</span>`:`<span class="tag raw">${esc(c.variant?vname(c.variant):'Raw')}</span>`;
     const src=c.manual!=null&&c.manual!==''?' · manual':'';
     return `<button class="row" data-u="${esc(c.uid)}">
       ${c.img?`<img src="${esc(c.img)}" alt="" loading="lazy">`:'<div class="ph"></div>'}
@@ -250,25 +250,39 @@ function renderChart(){
 function renderAll(){renderHead();renderList();renderChart()}
 
 /* ---------- API ---------- */
-async function ptcg(path){
-  const h={};if(settings.ptcgKey)h['X-Api-Key']=settings.ptcgKey;
-  const r=await fetch(PTCG+path,{headers:h});if(!r.ok)throw new Error('Pokémon TCG API error '+r.status);return r.json();
+async function dex(path){
+  const r=await fetch(TCGDEX+path);if(r.status===404)return null;if(!r.ok)throw new Error('Card database error '+r.status);return r.json();
 }
-function rawFrom(card,variant){
-  const p=card?.tcgplayer?.prices;if(!p)return null;const v=p[variant]||p[Object.keys(p)[0]];if(!v)return null;
-  return v.market??v.mid??v.low??null;
+let setsP=null;
+function sets(){ // id -> {name,total}; cached a week
+  if(!setsP)setsP=(async()=>{const c=load('cv.sets',null);if(c&&Date.now()-c.t<7*864e5)return c.m;
+    const arr=await dex('/sets')||[];const m={};for(const x of arr)m[x.id]={name:x.name,total:x.cardCount?.official??x.cardCount?.total};
+    save('cv.sets',{t:Date.now(),m});return m})().catch(e=>{setsP=null;throw e});
+  return setsP;
 }
+const setOf=id=>id.slice(0,id.lastIndexOf('-'));
+async function briefs(arr){const m=await sets();return (arr||[]).map(c=>{const sid=setOf(c.id),st=m[sid]||{};return {id:c.id,name:c.name,localId:c.localId,setId:sid,setName:st.name||sid,setTotal:st.total,img:c.image?c.image+'/low.webp':''}})}
+function pricesOf(full){ // -> {variant:{market,mid,low}}
+  const t=full?.pricing?.tcgplayer,o={};if(!t)return o;
+  for(const[k,v]of Object.entries(t))if(v&&typeof v==='object'){const market=v.marketPrice??v.market,mid=v.midPrice??v.mid,low=v.lowPrice??v.low;if(market!=null||mid!=null||low!=null)o[k]={market,mid,low}}
+  return o;
+}
+function rawFrom(prices,variant){if(!prices)return null;const v=prices[variant]||prices[Object.keys(prices)[0]];return v?(v.market??v.mid??v.low??null):null}
+function tcgIdOf(full,variant){const vd=full?.variantsDetailed||[];const want=String(variant||'').toLowerCase();
+  const hit=vd.find(x=>x.thirdParty?.tcgplayer&&want.includes(String(x.type).toLowerCase()))||vd.find(x=>x.thirdParty?.tcgplayer);return hit?hit.thirdParty.tcgplayer:null}
+const vname=v=>VNAMES[v]||String(v).replace(/[-_]/g,' ').replace(/\b\w/g,m=>m.toUpperCase());
 function gradeKey(g){return g.grader.toLowerCase()+String(g.grade).replace('.','_')}
 function num(x){if(typeof x==='number')return x;if(x&&typeof x==='object'){for(const k of ['smartMarketPrice','marketPrice','medianPrice','averagePrice','avgPrice','average','median','price','value']){const v=x[k];if(typeof v==='number')return v;if(v&&typeof v==='object'&&typeof v.price==='number')return v.price}}return null}
 async function graded(c){
   if(!settings.pptKey)throw new Error('nokey');
   const q=encodeURIComponent(c.name+' '+String(c.number).split('/')[0]);
-  const r=await fetch(`${PPT}/cards?search=${q}&includeEbay=true&limit=8`,{headers:{Authorization:'Bearer '+settings.pptKey}});
+  const url=c.tcgId?`${PPT}/cards?tcgPlayerId=${encodeURIComponent(c.tcgId)}&includeEbay=true`:`${PPT}/cards?search=${q}&includeEbay=true&limit=8`;
+  const r=await fetch(url,{headers:{Authorization:'Bearer '+settings.pptKey}});
   if(!r.ok)throw new Error('Price Tracker error '+r.status);
   const j=await r.json();let arr=Array.isArray(j.data)?j.data:(j.data?[j.data]:[]);
   const n=String(c.number).split('/')[0].replace(/^0+/,'').toLowerCase(), sn=(c.set||'').toLowerCase();
   const score=x=>{const xn=String(x.cardNumber??x.number??'').split('/')[0].replace(/^0+/,'').toLowerCase();const xs=String(x.setName??x.set?.name??x.set??'').toLowerCase();return (xn===n?2:0)+(xs&&(xs.includes(sn)||sn.includes(xs))?1:0)};
-  arr.sort((a,b)=>score(b)-score(a));const best=arr[0];if(!best||score(best)<2)return null;
+  let best;if(c.tcgId)best=arr[0];else{arr.sort((a,b)=>score(b)-score(a));best=arr[0];if(best&&score(best)<2)best=null}if(!best)return null;
   const sbg=best.ebay?.salesByGrade||best.ebay?.grades||best.graded||{};
   return num(sbg[gradeKey(c.graded)]);
 }
@@ -279,19 +293,18 @@ async function refresh(silent){
   busy=true;$('refreshBtn').textContent='↻ …';let errs=0,gerr='';
   try{
     const ids=[...new Set(cards.map(c=>c.id).filter(Boolean))],got={};
-    for(let i=0;i<ids.length;i+=40){
-      const q=encodeURIComponent('('+ids.slice(i,i+40).map(x=>`id:"${x}"`).join(' OR ')+')');
-      try{const j=await ptcg(`/cards?q=${q}&pageSize=250&select=id,tcgplayer`);for(const c of j.data)got[c.id]=c}catch(e){errs++}
+    for(let i=0;i<ids.length;i+=4){
+      await Promise.all(ids.slice(i,i+4).map(id=>dex('/cards/'+encodeURIComponent(id)).then(f=>{if(f)got[id]=f;else errs++}).catch(()=>errs++)));
     }
     for(const c of cards){
       const prev=unit(c);
-      if(got[c.id]){const p=rawFrom(got[c.id],c.variant);if(p!=null)c.rawPrice=p}
-      if(c.graded){try{const g=await graded(c);if(g!=null)c.gradedPrice=g;else gerr=gerr||'Some graded cards had no recent sales'}catch(e){gerr=e.message==='nokey'?'Add a Price Tracker key in ⚙ for graded values':(e.message.startsWith('Price')?e.message:'Graded lookup blocked (network/CORS)')}}
+      if(got[c.id]){const pr=pricesOf(got[c.id]);c._prices=pr;const p=rawFrom(pr,c.variant);if(p!=null)c.rawPrice=p;c.tcgId=c.tcgId||tcgIdOf(got[c.id],c.variant)}
+      if(c.graded&&(c.gradedPrice==null||!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await graded(c);c.gUpdated=Date.now();if(g!=null)c.gradedPrice=g;else gerr=gerr||'Some graded cards had no recent sales'}catch(e){gerr=e.message==='nokey'?'Add a Price Tracker key in ⚙ for graded values':(e.message.startsWith('Price')?e.message:'Graded lookup blocked (network/CORS)')}}
       const now=unit(c);if(prev!=null&&now!=null&&prev!==now)c.prevUnit=prev;
       c.updated=Date.now();
     }
     save(K.last,Date.now());persist();renderAll();
-    if(!silent||errs||gerr)toast(errs?'Some raw prices failed — try again':gerr||'Prices updated',errs||gerr?4500:2600);
+    if(!silent||errs||gerr)toast(errs?errs+' card'+(errs>1?'s':'')+' couldn’t update — try again later':gerr||'Prices updated',errs||gerr?4500:2600);
   }finally{busy=false;$('refreshBtn').textContent='↻ Prices'}
 }
 
@@ -313,7 +326,7 @@ function addView(){
   <div id="sres" class="res"></div>`);
 }
 function renderResults(best){
-  $('sres').innerHTML=results.length?results.map((c,i)=>`<button data-i="${i}"${i===0&&best?' class="best"':''}><img src="${esc(c.images?.small)}" alt="" loading="lazy"><b>${esc(c.name)}</b><div class="s">${esc(c.set?.name)} · #${esc(c.number)}/${esc(c.set?.printedTotal)}<br>${money(rawFrom(c))}</div>${i===0&&best?'<span class="tag">Best match</span>':''}</button>`).join(''):'<p class="muted">No matches. Try fewer words.</p>';
+  $('sres').innerHTML=results.length?results.map((c,i)=>`<button data-i="${i}"${i===0&&best?' class="best"':''}>${c.img?`<img src="${esc(c.img)}" alt="" loading="lazy">`:'<div class="ph" style="width:100%;height:auto;aspect-ratio:63/88"></div>'}<b>${esc(c.name)}</b><div class="s">${esc(c.setName)} · #${esc(c.localId)}${c.setTotal?'/'+esc(c.setTotal):''}</div>${i===0&&best?'<span class="tag">Best match</span>':''}</button>`).join(''):'<p class="muted">No matches. Try fewer words.</p>';
 }
 
 /* ---------- Photo scan ---------- */
@@ -349,17 +362,21 @@ async function scan(file){
     let text=(top+' '+bot).toLowerCase(), num=parseNum(bot)||parseNum(top);
     if(!num){$('scanst').textContent='Looking closer…';const full=(await w.recognize(crop(bmp,0,1))).data.text;text+=' '+full.toLowerCase();num=parseNum(full)}
     const toks=nameTokens(top).concat(nameTokens(text)).filter((x,i,a)=>a.indexOf(x)===i);
-    let q;
-    if(num)q=`number:${num.n} set.printedTotal:${num.tot}`;
-    else if(toks.length)q='('+toks.slice(0,6).map(t=>`name:"${t.replace(/"/g,'')}*"`).join(' OR ')+')';
-    else throw new Error('Couldn’t read the card. Try again closer, with less glare.');
+    if(!num&&!toks.length)throw new Error('Couldn’t read the card. Try again closer, with less glare.');
     $('scanst').textContent='Finding your card…';
-    const j=await ptcg(`/cards?q=${encodeURIComponent(q)}&pageSize=100&select=id,name,number,set,images,tcgplayer,rarity`);
-    let r=(j.data||[]).map(c=>({c,s:scoreCard(c,toks,text)+(num&&c.number===num.n?1:0)}));
-    if(num&&!r.some(x=>x.s>1)&&toks.length){const j2=await ptcg(`/cards?q=${encodeURIComponent('('+toks.slice(0,6).map(t=>`name:"${t}*"`).join(' OR ')+`) number:${num.n}`)}&pageSize=100&select=id,name,number,set,images,tcgplayer,rarity`);r=r.concat((j2.data||[]).map(c=>({c,s:scoreCard(c,toks,text)+1})))}
+    const m=await sets();let r=[];
+    if(num){
+      const ids=[num.n,num.n.padStart(2,'0'),num.n.padStart(3,'0')].filter((x,i,a)=>a.indexOf(x)===i).join('|');
+      const all=await briefs(await dex('/cards?localId=eq:'+encodeURIComponent(ids)));
+      const inSet=all.filter(c=>String(c.setTotal)===num.tot);
+      r=(inSet.length?inSet:all).map(c=>({c,s:scoreCard(c,toks,text)+(inSet.length?1:0)}));
+    }
+    if(!r.some(x=>x.s>=2)&&toks.length){
+      for(const t of toks.slice(0,3)){const b=await briefs(await dex('/cards?name='+encodeURIComponent(t)));r=r.concat(b.map(c=>({c,s:scoreCard(c,toks,text)+(num&&+c.localId===+num.n?2:0)})));if(r.some(x=>x.s>=4))break}
+    }
     r.sort((a,b)=>b.s-a.s);results=r.map(x=>x.c).filter((c,i,a)=>a.findIndex(y=>y.id===c.id)===i);
     const best=r[0]&&r[0].s>=2&&(!r[1]||r[1].s<r[0].s);
-    if(results[0]){$('sq').value=results[0].name;$('sset').value=num?num.n:''}
+    results=results.slice(0,60);if(results[0]){$('sq').value=results[0].name;$('sset').value=num?num.n:''}
     box.innerHTML=`<div class="scanprev"><img src="${url}" alt="Your photo"><div><b>${results.length?(best?'Found it — confirm below':'Pick the right one'):'No match'}</b><div class="muted">Read: ${esc(num?num.n+'/'+num.tot:'no number')}${toks.length?' · '+esc(toks.slice(0,4).join(' ')):''}</div></div></div>`;
     renderResults(best);
   }catch(e){box.innerHTML=`<div class="scanprev"><img src="${url}" alt=""><div><b>Scan failed</b><div class="muted">${esc(e.message||e)}. You can still search by name above.</div></div></div>`}
@@ -367,16 +384,22 @@ async function scan(file){
 async function doSearch(){
   const name=$('sq').value.trim(),extra=$('sset').value.trim();if(!name)return;
   $('sres').innerHTML='<p class="muted">Searching…</p>';
-  let q=`name:"${name.replace(/"/g,'')}*"`;
-  if(extra){q+=/^\d+$/.test(extra)?` number:${extra}`:` set.name:"*${extra.replace(/"/g,'')}*"`}
   try{
-    const j=await ptcg(`/cards?q=${encodeURIComponent(q)}&pageSize=60&orderBy=-set.releaseDate&select=id,name,number,set,images,tcgplayer,rarity`);
-    results=j.data||[];$('scanbox').innerHTML='';renderResults(false);
-  }catch(e){$('sres').innerHTML=`<p class="muted">${esc(e.message)}. Check your connection or API key in ⚙.</p>`}
+    let b=(await briefs(await dex('/cards?name='+encodeURIComponent(name)))).reverse();
+    if(extra){const ex=extra.toLowerCase();b=/^\d+$/.test(extra)?b.filter(c=>+c.localId===+extra):b.filter(c=>c.setName.toLowerCase().includes(ex)||c.setId.toLowerCase().includes(ex))}
+    results=b.slice(0,60);$('scanbox').innerHTML='';renderResults(false);
+  }catch(e){$('sres').innerHTML=`<p class="muted">${esc(e.message)}. Check your connection.</p>`}
+}
+async function pickCard(b){
+  $('sres').innerHTML='<p class="muted">Loading card…</p>';
+  let f=null;try{f=await dex('/cards/'+encodeURIComponent(b.id))}catch(e){}
+  const pr=pricesOf(f),v0=Object.keys(pr)[0]||(f?.variants?.holo?'holo':'normal');
+  formView({uid:uid(),id:b.id,name:f?.name||b.name,set:f?.set?.name||b.setName,number:b.localId+(b.setTotal?'/'+b.setTotal:''),img:b.img,imgLarge:f?.image?f.image+'/high.webp':b.img,variant:v0,_prices:pr,tcgId:tcgIdOf(f,v0),qty:1,graded:null,rawPrice:rawFrom(pr,v0),gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()},true);
+  if(!f)toast('Couldn’t load prices for this card — you can set a manual value',4000);
 }
 function formView(c,isNew){
   draft=JSON.parse(JSON.stringify(c));
-  const vs=Object.keys(draft._prices||{});const vopts=(vs.length?vs:[draft.variant||'normal']).map(v=>`<option value="${esc(v)}" ${v===draft.variant?'selected':''}>${esc(VNAMES[v]||v)}${draft._prices?.[v]?' — '+money(draft._prices[v].market??draft._prices[v].mid):''}</option>`).join('');
+  const vs=Object.keys(draft._prices||{});const vopts=(vs.length?vs:[draft.variant||'normal']).map(v=>`<option value="${esc(v)}" ${v===draft.variant?'selected':''}>${esc(vname(v))}${draft._prices?.[v]?' — '+money(draft._prices[v].market??draft._prices[v].mid??draft._prices[v].low):''}</option>`).join('');
   const g=draft.graded||{grader:'PSA',grade:'10'};
   open(`<h3>${isNew?'Add':'Edit'} card<button data-x aria-label="Close">×</button></h3>
   <div class="pick">${draft.imgLarge||draft.img?`<img src="${esc(draft.imgLarge||draft.img)}" alt="">`:'<div class="ph"></div>'}<div><b style="font-size:18px">${esc(draft.name)}</b><div class="muted">${esc(draft.set)} · #${esc(draft.number)}</div></div></div>
@@ -410,13 +433,12 @@ async function saveDraft(){
   if(isNew)cards.push(draft);else{const i=cards.findIndex(c=>c.uid===draft.uid);if(i>-1)cards[i]=draft}
   const c=isNew?cards[cards.length-1]:cards.find(x=>x.uid===draft.uid);
   close();persist();renderAll();toast(isNew?'Added':'Saved');
-  if(c.graded&&c.gradedPrice==null&&settings.pptKey){try{const g=await graded(c);if(g!=null){c.gradedPrice=g;persist();renderAll()}else toast('No recent graded sales found — set a manual value',4000)}catch(e){toast('Graded lookup failed — set a manual value',4000)}}
+  if(c.graded&&c.gradedPrice==null&&settings.pptKey){try{const g=await graded(c);c.gUpdated=Date.now();if(g!=null){c.gradedPrice=g;persist();renderAll()}else toast('No recent graded sales found — set a manual value',4000)}catch(e){toast('Graded lookup failed — set a manual value',4000)}}
 }
 function settingsView(){
   open(`<h3>Settings<button data-x aria-label="Close">×</button></h3>
   <form id="sform2" class="f">
-    <label>Pokémon TCG API key (optional, raises limits)<input id="k1" value="${esc(settings.ptcgKey)}" autocomplete="off"></label>
-    <p class="note">Free at <a href="https://dev.pokemontcg.io" target="_blank" rel="noopener">dev.pokemontcg.io</a>. Works without one at lower limits.</p>
+    <p class="note" style="margin:0">Card info, images and raw prices come free from <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a>, no key needed.</p>
     <label>Pokémon Price Tracker API key (graded values)<input id="k2" value="${esc(settings.pptKey)}" autocomplete="off"></label>
     <p class="note">Get one at <a href="https://www.pokemonpricetracker.com/api-signup" target="_blank" rel="noopener">pokemonpricetracker.com</a>. Each graded lookup uses credits. Keys stay on this device only.</p>
     <button class="btn">Save keys</button>
@@ -470,8 +492,7 @@ $('modal').addEventListener('click',e=>{
   if(e.target.id==='modal'||e.target.closest('[data-x]'))return close();
   if(e.target.closest('#snap'))return startCam();
   const r=e.target.closest('.res [data-i]');
-  if(r){const c=results[+r.dataset.i],pr=c.tcgplayer?.prices||{},v0=Object.keys(pr)[0]||'normal';
-    formView({uid:uid(),id:c.id,name:c.name,set:c.set?.name||'',number:c.number,img:c.images?.small,imgLarge:c.images?.large,variant:v0,_prices:pr,qty:1,graded:null,rawPrice:rawFrom(c,v0),gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()},true);return}
+  if(r){pickCard(results[+r.dataset.i]);return}
   const sg=e.target.closest('.seg [data-g]');
   if(sg){document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b===sg));$('gwrap').style.display=sg.dataset.g==='1'?'':'none';return}
   if(e.target.id==='del'){const i=cards.findIndex(c=>c.uid===draft.uid);if(e.target.dataset.sure){cards.splice(i,1);close();persist();renderAll();toast('Deleted')}else{e.target.dataset.sure=1;e.target.textContent='Tap again to delete'}return}
@@ -483,7 +504,7 @@ $('modal').addEventListener('submit',e=>{
   e.preventDefault();
   if(e.target.id==='sform')doSearch();
   else if(e.target.id==='cform')saveDraft();
-  else if(e.target.id==='sform2'){settings={ptcgKey:$('k1').value.trim(),pptKey:$('k2').value.trim()};save(K.set,settings);close();toast('Keys saved')}
+  else if(e.target.id==='sform2'){settings={pptKey:$('k2').value.trim()};save(K.set,settings);close();toast('Keys saved')}
 });
 $('modal').addEventListener('change',e=>{
   if(e.target.id==='imp'&&e.target.files[0]){e.target.files[0].text().then(restore)}
