@@ -330,56 +330,133 @@ function renderResults(best){
 }
 
 /* ---------- Photo scan ---------- */
-let tessP=null, worker=null;
+const CDN='https://cdn.jsdelivr.net/npm/';
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Could not load '+src.split('/')[4]));document.head.appendChild(s)})}
+let tessP=null,cvP=null,dictP=null;
 function loadTess(){
-  if(!tessP)tessP=new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=async()=>{try{worker=await Tesseract.createWorker('eng');res(worker)}catch(e){rej(e)}};s.onerror=()=>rej(new Error('Could not load the text reader'));document.head.appendChild(s)});
+  if(!tessP)tessP=loadScript(CDN+'tesseract.js@5.1.1/dist/tesseract.min.js').then(()=>Tesseract.createWorker('eng')).catch(e=>{tessP=null;throw e});
   return tessP;
 }
-function crop(bmp,y0,y1,x0=0,x1=1){
-  const sw=bmp.width*(x1-x0),sh=bmp.height*(y1-y0),W=Math.min(2000,Math.max(1200,sw)),H=Math.round(sh*W/sw);
-  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const g=cv.getContext('2d');
-  g.filter='grayscale(1) contrast(1.6)';g.drawImage(bmp,bmp.width*x0,bmp.height*y0,sw,sh,0,0,W,H);return cv;
+function loadCV(){
+  if(!cvP)cvP=loadScript(CDN+'@techstark/opencv-js@4.12.0-release.1/dist/opencv.js').then(async()=>{
+    let c=window.cv;if(c&&!c.Mat&&typeof c.then==='function'&&!c.onRuntimeInitialized)c=await new Promise(r=>c.then(m=>{delete m.then;r(m)}));
+    if(!c.Mat)await new Promise(r=>{c.onRuntimeInitialized=r});return {cv:c}}).catch(e=>{cvP=null;throw e});
+  return cvP;
 }
-const STOP=new Set(['basic','stage','evolves','from','trainer','item','supporter','stadium','energy','pokemon','pokémon','tool','put','this','card','your','the','and','hp','weakness','resistance','retreat','illus','nintendo','creatures','game','freak','rule','when','has']);
-function nameTokens(t){return [...new Set((t.toLowerCase().match(/[a-zé'.-]{3,}/g)||[]).map(w=>w.replace(/^[.'-]+|[.'-]+$/g,'')).filter(w=>w.length>2&&!STOP.has(w)))]}
+function loadDict(){ // every card name in TCGdex, cached a week
+  if(!dictP)dictP=(async()=>{const c=load('cv.names',null);if(c&&Date.now()-c.t<7*864e5)return c.n;
+    const all=await dex('/cards')||[];const n=[...new Set(all.map(x=>x.name).filter(Boolean))];save('cv.names',{t:Date.now(),n});return n})().catch(e=>{dictP=null;throw e});
+  return dictP;
+}
+const norm=s=>s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
+function lev(a,b){if(a===b)return 0;const m=a.length,n=b.length;if(!m)return n;if(!n)return m;let p=new Uint16Array(n+1),q=new Uint16Array(n+1);for(let j=0;j<=n;j++)p[j]=j;
+  for(let i=1;i<=m;i++){q[0]=i;for(let j=1;j<=n;j++)q[j]=Math.min(p[j]+1,q[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));[p,q]=[q,p]}return p[n]}
+// best dictionary name found inside OCR text; returns {name,sim}
+function snapName(text,dict){
+  const t=norm(text);if(t.length<3)return null;let best=null;const bg=new Set();for(let i=0;i<t.length-1;i++)bg.add(t.substr(i,2));
+  for(const name of dict){const k=norm(name);if(k.length<3||k.length>t.length+2)continue;
+    let hit=0;for(let i=0;i<k.length-1;i++)if(bg.has(k.substr(i,2)))hit++;if(hit<(k.length-1)*.45)continue;
+    const L=k.length,tol=Math.floor(L*.3);if(!best||L>=best.k.length-2){
+      let d=99;for(let w=Math.max(3,L-2);w<=L+2;w++)for(let i=0;i+w<=t.length;i++){const x=lev(k,t.substr(i,w));if(x<d)d=x;if(!d)break}
+      if(t.length<L){d=Math.min(d,lev(k,t))}
+      if(d<=tol){const sim=1-d/L,sc=sim+L/100;if(!best||sc>best.sc)best={name,k,sim,sc}}}}
+  return best;
+}
 function parseNum(t){
-  const m=[...t.replace(/[Oo](?=\d)|(?<=\d)[Oo]/g,'0').matchAll(/(\d{1,3})\s*[\/|\\]\s*(\d{2,3})/g)];
-  for(const x of m){const n=+x[1],tot=+x[2];if(n>0&&tot>=10&&n<=tot+120)return {n:String(n),tot:String(tot)}}
+  t=t.replace(/[Oo]/g,'0').replace(/[Il|\\]/g,'/').replace(/\s*\/\s*/g,'/');
+  for(const x of t.matchAll(/(\d{1,3})\/(\d{2,3})/g)){const n=+x[1],tot=+x[2];if(n>0&&tot>=10&&n<=tot+150)return {n:String(n),tot:String(tot)}}
   return null;
 }
-function scoreCard(c,toks,text){
-  const nt=nameTokens(c.name);let s=0;for(const w of nt)if(toks.includes(w)||text.includes(w))s+=2;
-  if(nt.length&&nt.every(w=>text.includes(w)))s+=3;return s;
-}
-async function scan(file){
-  const box=$('scanbox');const url=URL.createObjectURL(file);
-  box.innerHTML=`<div class="scanprev"><img src="${url}" alt="Your photo"><div><b>Reading card…</b><div class="muted" id="scanst">Loading text reader (first time ~10s)</div></div></div>`;
-  $('sres').innerHTML='';
+// flatten the card: find its outline and warp to 1000x1397
+const CW=1000,CH=1397;
+async function flatten(src){
+  const out=document.createElement('canvas');out.width=CW;out.height=CH;
+  let cv;try{cv=(await loadCV()).cv}catch(e){out.getContext('2d').drawImage(src,0,0,CW,CH);return {canvas:out,found:false}}
+  const sc=Math.min(1,700/Math.max(src.width,src.height)),sm=document.createElement('canvas');sm.width=Math.round(src.width*sc);sm.height=Math.round(src.height*sc);
+  sm.getContext('2d').drawImage(src,0,0,sm.width,sm.height);
+  const m=cv.imread(sm),g=new cv.Mat(),e=new cv.Mat(),cs=new cv.MatVector(),h=new cv.Mat();let quad=null;
   try{
-    const bmp=await createImageBitmap(file);
-    const w=await loadTess();$('scanst').textContent='Reading name and number…';
-    const top=(await w.recognize(crop(bmp,0,.2))).data.text, bot=(await w.recognize(crop(bmp,.84,1))).data.text;
-    let text=(top+' '+bot).toLowerCase(), num=parseNum(bot)||parseNum(top);
-    if(!num){$('scanst').textContent='Looking closer…';const full=(await w.recognize(crop(bmp,0,1))).data.text;text+=' '+full.toLowerCase();num=parseNum(full)}
-    const toks=nameTokens(top).concat(nameTokens(text)).filter((x,i,a)=>a.indexOf(x)===i);
-    if(!num&&!toks.length)throw new Error('Couldn’t read the card. Try again closer, with less glare.');
-    $('scanst').textContent='Finding your card…';
-    const m=await sets();let r=[];
-    if(num){
-      const ids=[num.n,num.n.padStart(2,'0'),num.n.padStart(3,'0')].filter((x,i,a)=>a.indexOf(x)===i).join('|');
+    cv.cvtColor(m,g,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(g,g,new cv.Size(5,5),0);cv.Canny(g,e,40,120);
+    const k=cv.Mat.ones(3,3,cv.CV_8U);cv.dilate(e,e,k,new cv.Point(-1,-1),2);k.delete();
+    cv.findContours(e,cs,h,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE);
+    const A=sm.width*sm.height;let bestA=0;
+    for(let i=0;i<cs.size();i++){const c=cs.get(i),a=cv.contourArea(c);
+      if(a>A*.2&&a>bestA){const ap=new cv.Mat();cv.approxPolyDP(c,ap,.02*cv.arcLength(c,true),true);
+        if(ap.rows===4&&cv.isContourConvex(ap)){quad=[];for(let j=0;j<4;j++)quad.push({x:ap.data32S[j*2]/sc,y:ap.data32S[j*2+1]/sc});bestA=a}
+        else if(a>A*.3&&!quad){const r=cv.minAreaRect(c);quad=cv.RotatedRect.points(r).map(p=>({x:p.x/sc,y:p.y/sc}));bestA=a*.9}
+        ap.delete()}
+      c.delete()}
+  }finally{m.delete();g.delete();e.delete();cs.delete();h.delete()}
+  if(!quad){out.getContext('2d').drawImage(src,0,0,CW,CH);return {canvas:out,found:false}}
+  // order tl,tr,br,bl; keep card upright (portrait)
+  const s=quad.slice().sort((a,b)=>(a.x+a.y)-(b.x+b.y)),tl=s[0],br=s[3],rest=[s[1],s[2]].sort((a,b)=>(a.y-a.x)-(b.y-b.x)),tr=rest[0],bl=rest[1];
+  let P=[tl,tr,br,bl];const wTop=Math.hypot(tr.x-tl.x,tr.y-tl.y),hLeft=Math.hypot(bl.x-tl.x,bl.y-tl.y);
+  if(wTop>hLeft*1.1)P=[bl,tl,tr,br]; // landscape photo of a portrait card: rotate
+  const S=Math.min(1,2400/Math.max(src.width,src.height)),big=document.createElement('canvas');big.width=Math.round(src.width*S);big.height=Math.round(src.height*S);
+  big.getContext('2d').drawImage(src,0,0,big.width,big.height);
+  const bm=cv.imread(big),dm=new cv.Mat(),
+    f=cv.matFromArray(4,1,cv.CV_32FC2,P.flatMap(p=>[p.x*S,p.y*S])),t=cv.matFromArray(4,1,cv.CV_32FC2,[0,0,CW,0,CW,CH,0,CH]),M=cv.getPerspectiveTransform(f,t);
+  cv.warpPerspective(bm,dm,M,new cv.Size(CW,CH),cv.INTER_CUBIC);cv.imshow(out,dm);
+  bm.delete();dm.delete();f.delete();t.delete();M.delete();
+  return {canvas:out,found:true};
+}
+function region(c,x0,y0,x1,y1,scale,invert){
+  const sw=(x1-x0)*c.width,sh=(y1-y0)*c.height,o=document.createElement('canvas');o.width=Math.round(sw*scale);o.height=Math.round(sh*scale);
+  const g=o.getContext('2d');g.filter=`grayscale(1) contrast(1.4)${invert?' invert(1)':''}`;g.imageSmoothingQuality='high';
+  g.drawImage(c,x0*c.width,y0*c.height,sw,sh,0,0,o.width,o.height);return o;
+}
+async function ocr(w,canvas,mode,white){await w.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:white||''});return (await w.recognize(canvas)).data.text||''}
+async function readCard(card,w,dict,st){
+  st('Reading number…');let num=null,numText='';
+  // number sits bottom-left (modern) or bottom-right (vintage); try tight then wide bands
+  const NR=[[0,.5,.9,.99],[.5,1,.9,.99],[0,1,.875,.995]];
+  outer:for(const [x0,x1,y0,y1] of NR)for(const [wl,inv] of [['0123456789/',false],['',false],['',true]]){
+    const t=await ocr(w,region(card,x0,y0,x1,y1,2.4,inv),'11',wl);numText+=' '+t;num=parseNum(t);if(num)break outer}
+  st('Reading name…');let name=null,nameText='';
+  outer2:for(const [y0,y1] of [[.015,.1],[0,.08],[.03,.12]])for(const inv of [false,true]){
+    const t=await ocr(w,region(card,.02,y0,.8,y1,1.6,inv),'7');nameText+=' '+t;const n=snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break outer2}
+  if(!name||name.sim<.75){st('Looking closer…');const t=await ocr(w,region(card,0,0,1,.5,1,false),'3');const n2=snapName(t.split('\n').slice(0,4).join(' '),dict);if(n2&&(!name||n2.sim>name.sim))name=n2;nameText+=' '+t.slice(0,60)}
+  return {num,numText,name:name&&name.sim>=.7?name:null,raw:(nameText+' |'+numText).replace(/\s+/g,' ').trim()};
+}
+async function scan(file,guide){
+  const box=$('scanbox');const url=URL.createObjectURL(file);
+  const show=(head,sub,img)=>{box.innerHTML=`<div class="scanprev"><img src="${img||url}" alt="Card as read"><div><b>${head}</b><div class="muted" id="scanst">${sub}</div></div></div>`};
+  show('Reading card…','Loading scanner (first time ~15s)');$('sres').innerHTML='';
+  const st=m=>{const e=$('scanst');if(e)e.textContent=m};
+  try{
+    const bmp=await createImageBitmap(file);let src=document.createElement('canvas');
+    if(guide){ // crop to the on-screen frame plus margin
+      const pad=.08,x=Math.max(0,guide.x-guide.w*pad),y=Math.max(0,guide.y-guide.h*pad),x2=Math.min(1,guide.x+guide.w*(1+pad)),y2=Math.min(1,guide.y+guide.h*(1+pad));
+      src.width=Math.round((x2-x)*bmp.width);src.height=Math.round((y2-y)*bmp.height);src.getContext('2d').drawImage(bmp,x*bmp.width,y*bmp.height,src.width,src.height,0,0,src.width,src.height);
+    }else{src.width=bmp.width;src.height=bmp.height;src.getContext('2d').drawImage(bmp,0,0)}
+    const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[]),loadCV().catch(()=>null)]);
+    st('Finding card edges…');const {canvas:card,found}=await flatten(src);
+    const flat=card.toDataURL('image/jpeg',.7);show('Reading card…',found?'Card found':'Edges not found — using the whole frame',flat);
+    const r=await readCard(card,w,dict,st);
+    st('Finding your card…');
+    let cand=[];
+    if(r.num){
+      const ids=[r.num.n,r.num.n.padStart(2,'0'),r.num.n.padStart(3,'0')].filter((x,i,a)=>a.indexOf(x)===i).join('|');
       const all=await briefs(await dex('/cards?localId=eq:'+encodeURIComponent(ids)));
-      const inSet=all.filter(c=>String(c.setTotal)===num.tot);
-      r=(inSet.length?inSet:all).map(c=>({c,s:scoreCard(c,toks,text)+(inSet.length?1:0)}));
+      const inSet=all.filter(c=>String(c.setTotal)===r.num.tot);
+      cand=(inSet.length?inSet:all).map(c=>({c,s:(inSet.length?2:0)+(r.name&&norm(c.name)===r.name.k?5:r.name&&norm(c.name).includes(r.name.k.slice(0,5))?3:0)}));
     }
-    if(!r.some(x=>x.s>=2)&&toks.length){
-      for(const t of toks.slice(0,3)){const b=await briefs(await dex('/cards?name='+encodeURIComponent(t)));r=r.concat(b.map(c=>({c,s:scoreCard(c,toks,text)+(num&&+c.localId===+num.n?2:0)})));if(r.some(x=>x.s>=4))break}
+    if(r.name&&!cand.some(x=>x.s>=5)){
+      const b=await briefs(await dex('/cards?name=eq:'+encodeURIComponent(r.name.name)));
+      cand=cand.concat(b.reverse().map(c=>({c,s:3+(r.num&&+c.localId===+r.num.n?3:0)+(r.num&&String(c.setTotal)===r.num.tot?2:0)})));
     }
-    r.sort((a,b)=>b.s-a.s);results=r.map(x=>x.c).filter((c,i,a)=>a.findIndex(y=>y.id===c.id)===i);
-    const best=r[0]&&r[0].s>=2&&(!r[1]||r[1].s<r[0].s);
-    results=results.slice(0,60);if(results[0]){$('sq').value=results[0].name;$('sset').value=num?num.n:''}
-    box.innerHTML=`<div class="scanprev"><img src="${url}" alt="Your photo"><div><b>${results.length?(best?'Found it — confirm below':'Pick the right one'):'No match'}</b><div class="muted">Read: ${esc(num?num.n+'/'+num.tot:'no number')}${toks.length?' · '+esc(toks.slice(0,4).join(' ')):''}</div></div></div>`;
+    if(!r.num&&!r.name)throw new Error('Couldn’t read the name or number. Fill the frame with the card, avoid glare, and hold steady');
+    // confirm against the raw number text even when the slash was misread (4/62 -> 462)
+    const sq=(r.numText||'').replace(/[Oo]/g,'0').replace(/\s+/g,' ');
+    const esc2=x=>String(x).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    for(const x of cand){const c=x.c;if(!c.setTotal)continue;const id=String(c.localId).replace(/^0+(?=\d)/,'');
+      if(new RegExp(`(^|\\D)0*${esc2(id)}\\s?.?\\s?0?${c.setTotal}(\\D|$)`).test(sq))x.s+=4}
+    cand.sort((a,b)=>b.s-a.s);results=cand.map(x=>x.c).filter((c,i,a)=>a.findIndex(y=>y.id===c.id)===i).slice(0,60);
+    const top=cand[0],best=top&&top.s>=5&&(!cand[1]||cand[1].c.id===top.c.id||cand[1].s<top.s);
+    if(results[0]){$('sq').value=r.name?r.name.name:results[0].name;$('sset').value=r.num?r.num.n:''}
+    show(results.length?(best?'Found it — confirm below':'Pick the right one'):'No match',`Read: ${esc(r.name?r.name.name:'no name')} · ${esc(r.num?r.num.n+'/'+r.num.tot:'no number')}`,flat);
     renderResults(best);
-  }catch(e){box.innerHTML=`<div class="scanprev"><img src="${url}" alt=""><div><b>Scan failed</b><div class="muted">${esc(e.message||e)}. You can still search by name above.</div></div></div>`}
+  }catch(e){show('Scan failed',esc(e.message||e)+'. You can still search by name above.')}
 }
 async function doSearch(){
   const name=$('sq').value.trim(),extra=$('sset').value.trim();if(!name)return;
@@ -463,20 +540,25 @@ async function startCam(){
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
   try{
-    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
     $('vid').srcObject=stream;await $('vid').play().catch(()=>{});
   }catch(e){
     camErr(e.name==='NotAllowedError'?'<b>Camera permission is blocked.</b><br>In Chrome: tap the icon left of the address → Permissions → Camera → Allow, then reload. Or use <b>Albums</b>.':e.name==='NotFoundError'?'<b>No camera found.</b> Use <b>Albums</b>.':'<b>Camera error:</b> '+esc(e.message||e.name)+'. Use <b>Albums</b>.');
   }
 }
-function shoot(){
+async function shoot(){
   const v=$('vid');if(!v.videoWidth)return toast('Camera still starting…');
   const g=document.querySelector('.guide').getBoundingClientRect(),vr=v.getBoundingClientRect();
   const s=Math.max(vr.width/v.videoWidth,vr.height/v.videoHeight),ox=(vr.width-v.videoWidth*s)/2,oy=(vr.height-v.videoHeight*s)/2;
-  const sx=Math.max(0,(g.left-vr.left-ox)/s),sy=Math.max(0,(g.top-vr.top-oy)/s),sw=Math.min(v.videoWidth-sx,g.width/s),sh=Math.min(v.videoHeight-sy,g.height/s);
-  const cv=document.createElement('canvas');cv.width=Math.round(sw);cv.height=Math.round(sh);
-  cv.getContext('2d').drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height);
-  stopCam();cv.toBlob(b=>b&&scan(b),'image/jpeg',.92);
+  const guide={x:(g.left-vr.left-ox)/s/v.videoWidth,y:(g.top-vr.top-oy)/s/v.videoHeight,w:g.width/s/v.videoWidth,h:g.height/s/v.videoHeight};
+  let blob=null;
+  try{ // full-resolution still where the browser supports it
+    const tr=stream?.getVideoTracks()[0];
+    if(tr&&'ImageCapture' in window){const ph=await new ImageCapture(tr).takePhoto();const b=await createImageBitmap(ph);
+      if(Math.abs(b.width/b.height-v.videoWidth/v.videoHeight)<.05&&b.width>v.videoWidth)blob=ph}
+  }catch(e){}
+  if(!blob){const cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;cv.getContext('2d').drawImage(v,0,0);blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',.95))}
+  stopCam();if(blob)scan(blob,guide);
 }
 $('shoot').onclick=shoot;$('camx').onclick=stopCam;
 $('cam').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f){stopCam();scan(f)}};
