@@ -32,6 +32,8 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 .ball{width:26px;height:26px;border-radius:50%;background:linear-gradient(#fff 0 44%,#14161b 44% 56%,#fff 56%);border:3px solid #14161b;position:relative}
 .ball::after{content:"";position:absolute;inset:6px;border-radius:50%;background:#fff;border:3px solid #14161b}
 .top .acts{display:flex;gap:8px}
+.actcol{display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.ver{font-size:11px;opacity:.75;letter-spacing:.02em}
 .top button{background:rgba(255,255,255,.16);color:#fff}
 .top button:hover{background:rgba(255,255,255,.28)}
 .total{position:relative;z-index:1;margin-top:18px}
@@ -45,9 +47,12 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
   <div class="wrap">
     <div class="top">
       <h1><span class="ball"></span>Card Vault</h1>
-      <div class="acts">
-        <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
-        <button id="setBtn" aria-label="Settings">⚙</button>
+      <div class="actcol">
+        <div class="acts">
+          <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
+          <button id="setBtn" aria-label="Settings">⚙</button>
+        </div>
+        <small class="ver" id="ver">v0.0.1</small>
       </div>
     </div>
     <div class="total">
@@ -186,6 +191,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
+const VERSION='v0.0.1'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1025,6 +1031,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(stream||$('camv'
 const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
 if(!cards.length&&!load('cv.seeded',false)){save('cv.seeded',true);loadSample()}
+$('ver').textContent=VERSION;
 renderAll();
 const last=load(K.last,0);if(cards.length&&Date.now()-last>6*3600e3)refresh(true);
 }
