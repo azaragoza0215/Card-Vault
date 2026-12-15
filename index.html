@@ -161,8 +161,6 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 .camv video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .guide{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);height:min(66vh,calc(80vw*88/63));aspect-ratio:63/88;border:3px solid var(--gold);border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45)}
 .camv #ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.guide{opacity:.45}
-.autob{margin-top:8px;min-height:34px;padding:0 14px;border-radius:99px;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.4);font-size:14px}
 .camtip{position:absolute;left:0;right:0;top:calc(14px + env(safe-area-inset-top));text-align:center;font-weight:500;text-shadow:0 1px 4px #000;padding:0 16px}
 .cambar{position:absolute;left:0;right:0;bottom:0;padding:18px 20px calc(22px + env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
 .cambar .side{background:rgba(255,255,255,.16);color:#fff;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;border-radius:12px;min-height:44px;font-weight:500}
@@ -175,7 +173,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
   <video id="vid" playsinline muted autoplay></video>
   <div class="guide"></div>
   <canvas id="ov"></canvas>
-  <div class="camtip"><span id="camst">Point at a card · avoid glare</span><span id="camres"></span><br><button type="button" id="autob" class="autob"></button></div>
+  <div class="camtip"><span id="camst">Fit the card in the frame · avoid glare</span><span id="camres"></span></div>
   <div class="camerr" id="camerr"></div>
   <div class="cambar">
     <label class="side">Albums<input type="file" id="cam" accept="image/*" aria-label="Choose a photo from your albums"></label>
@@ -388,7 +386,7 @@ function parseNum(t){
   return null;
 }
 // flatten the card: find its outline and warp to 1000x1397
-const CW=1000,CH=1397;
+const CW=1500,CH=2095;
 // Find a card-shaped quad: Hough lines in two perpendicular directions, scored by how much of each side is real edge.
 function detectQuad(cv,src,maxSide){
   const sc=Math.min(1,(maxSide||800)/Math.max(src.width,src.height)),w=Math.round(src.width*sc),h=Math.round(src.height*sc);
@@ -424,7 +422,9 @@ function detectQuad(cv,src,maxSide){
       const P=quadOf([a0,a1,b0,b1]);if(P.some(p=>!p))continue;
       let cov=0,mins=1,ok=true;for(let q=0;q<4;q++){const s=side(P[q],P[(q+1)%4]);cov+=s;mins=Math.min(mins,s);if(s<=.25)ok=false}
       const area=da*db/(w*h);cov/=4;if(!ok||area<.08||cov<.5)continue;
-      const score=area*cov**3*(.5+mins);if(!best||score>best.score)best={score,o:[a0,a1,b0,b1],cov,area}}}
+      // cards are shot upright: a sideways outline is usually half a card (art box to bottom edge)
+      const xs=P.map(p=>p.x),ys=P.map(p=>p.y),upright=(Math.max(...ys)-Math.min(...ys))>=(Math.max(...xs)-Math.min(...xs))*.95;
+      const score=area*cov**3*(.5+mins)*(upright?1:.3);if(!best||score>best.score)best={score,o:[a0,a1,b0,b1],cov,area}}}
   if(!best)return null;
   // grow outward: a strong inner frame often sits just inside the card's real edge
   let o=best.o.slice();const sideIdx=[[0,1],[1,2],[2,3],[3,0]],which={0:0,3:1,1:2,2:3}; // o idx -> quad side (a0:P0-P1, b1:P1-P2, a1:P2-P3, b0:P3-P0)
@@ -459,7 +459,7 @@ function orderQuad(q){ // tl,tr,br,bl with the card upright (portrait)
   return Math.hypot(tr.x-tl.x,tr.y-tl.y)>Math.hypot(bl.x-tl.x,bl.y-tl.y)*1.1?[bl,tl,tr,br]:[tl,tr,br,bl];
 }
 function warp(cv,src,quad,out){
-  const S=Math.min(1,2800/Math.max(src.width,src.height)),big=document.createElement('canvas');big.width=Math.round(src.width*S);big.height=Math.round(src.height*S);
+  const S=Math.min(1,4200/Math.max(src.width,src.height)),big=document.createElement('canvas');big.width=Math.round(src.width*S);big.height=Math.round(src.height*S);
   big.getContext('2d').drawImage(src,0,0,big.width,big.height);
   const P=orderQuad(quad),bm=cv.imread(big),dm=new cv.Mat(),
     f=cv.matFromArray(4,1,cv.CV_32FC2,P.flatMap(p=>[p.x*S,p.y*S])),t=cv.matFromArray(4,1,cv.CV_32FC2,[0,0,CW,0,CW,CH,0,CH]),M=cv.getPerspectiveTransform(f,t);
@@ -481,7 +481,7 @@ function region(c,x0,y0,x1,y1,scale,invert,bin=true){
   const sw=(x1-x0)*c.width,sh=(y1-y0)*c.height,o=document.createElement('canvas');o.width=Math.round(sw*scale);o.height=Math.round(sh*scale);
   const g=o.getContext('2d',{willReadFrequently:true});g.filter='grayscale(1)';g.imageSmoothingQuality='high';
   g.drawImage(c,x0*c.width,y0*c.height,sw,sh,0,0,o.width,o.height);
-  if(!bin){if(invert){g.filter='invert(1)';g.drawImage(o,0,0)}return o}
+  if(!bin){g.filter=invert?'contrast(1.3) invert(1)':'contrast(1.3)';g.drawImage(o,0,0);return o}
   // adaptive threshold: each pixel vs the mean of its neighbourhood -> crisp black text on white
   const W=o.width,H=o.height,id=g.getImageData(0,0,W,H),d=id.data,I=new Float64Array((W+1)*(H+1));
   for(let y=0;y<H;y++){let row=0;for(let x=0;x<W;x++){row+=d[(y*W+x)*4];I[(y+1)*(W+1)+x+1]=I[y*(W+1)+x+1]+row}}
@@ -492,21 +492,23 @@ function region(c,x0,y0,x1,y1,scale,invert,bin=true){
     let on=invert?v>mean+12:v<mean-12;const k=(y*W+x)*4;d[k]=d[k+1]=d[k+2]=on?0:255}
   g.putImageData(id,0,0);return o;
 }
-let dbg=null;
+let dbg=null,dbgTag='';
 function thumb(c){const k=Math.min(1,640/c.width),o=document.createElement('canvas');o.width=Math.round(c.width*k);o.height=Math.round(c.height*k);o.getContext('2d').drawImage(c,0,0,o.width,o.height);return o.toDataURL('image/jpeg',.7)}
 async function ocr(w,canvas,mode,white,label){await w.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:white||''});const t=(await w.recognize(canvas)).data.text||'';
-  if(dbg)dbg.items.push({label:label||'text',img:thumb(canvas),text:t.trim()||'(nothing)'});return t}
-async function readCard(card,w,dict,st){
-  st('Reading number…');let num=null,numText='';
-  // the number sits bottom-left (modern) or bottom-right (vintage); bands are wide so a slightly-off outline still works
-  outer:for(const [x0,x1,y0,y1,lab] of [[0,.55,.86,1,'left'],[.45,1,.86,1,'right'],[0,1,.82,1,'full width']])
-    for(const [wl,inv,bin] of [['0123456789/',false,true],['0123456789/',false,false],['',false,true],['',true,true]]){
-      const t=await ocr(w,region(card,x0,y0,x1,y1,2,inv,bin),'11',wl,`Number area ${lab}${wl?' (digits only)':''}${inv?' (inverted)':''}${bin?'':' (raw)'}`);numText+=' '+t;num=parseNum(t);if(num)break outer}
-  st('Reading name…');let name=null,nameText='';
-  outer2:for(const [y0,y1,mode] of [[0,.13,'6'],[0,.13,'11'],[.02,.2,'11']])for(const inv of [false,true]){
-    const t=await ocr(w,region(card,0,y0,.82,y1,1.5,inv),mode,'',`Name area ${Math.round(y0*100)}–${Math.round(y1*100)}%${inv?' (inverted)':''}`);nameText+=' '+t;
-    const n=snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break outer2}
-  if(!name||name.sim<.75){st('Looking closer…');const t=await ocr(w,region(card,0,0,1,.5,1,false),'3','','Top half (fallback)');const n2=snapName(t,dict);if(n2&&(!name||n2.sim>name.sim))name=n2;nameText+=' '+t.slice(0,60)}
+  if(dbg)dbg.items.push({label:(label||'text')+dbgTag,img:thumb(canvas),text:t.trim()||'(nothing)'});return t}
+async function readCard(card,w,dict,st,need={num:true,name:true}){
+  let num=null,numText='',name=null,nameText='';
+  if(need.num){st('Reading number…');
+    // tight bands first (number line sits ~93–99% down), plain photo before the black/white clean-up
+    const bands=[[0,.5,.925,.99,'left'],[.5,1,.925,.99,'right'],[0,.55,.88,1,'left wide'],[.45,1,.88,1,'right wide']];
+    const passes=[['0123456789/',false,false,''],['',false,false,' text'],['0123456789/',false,true,' clean'],['',true,true,' clean inverted']];
+    outer:for(const [wl,inv,bin,pl] of passes)for(const [x0,x1,y0,y1,lab] of bands){
+      const t=await ocr(w,region(card,x0,y0,x1,y1,1.6,inv,bin),'11',wl,`Number ${lab}${pl}`);numText+=' '+t;num=parseNum(t);if(num)break outer}}
+  if(need.name){st('Reading name…');
+    outer2:for(const bin of [false,true])for(const [mode,y0,y1] of [['7',.01,.1],['6',0,.13],['11',0,.13]]){
+      const t=await ocr(w,region(card,0,y0,.82,y1,.8,false,bin),mode,'',`Name ${Math.round(y0*100)}–${Math.round(y1*100)}%${bin?' clean':''}`);nameText+=' '+t;
+      const n=snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break outer2}
+    if(!name||name.sim<.75){st('Looking closer…');const t=await ocr(w,region(card,0,0,1,.5,.6,false,false),'3','','Top half (fallback)');const n2=snapName(t,dict);if(n2&&(!name||n2.sim>name.sim))name=n2;nameText+=' '+t.slice(0,60)}}
   return {num,numText,name:name&&name.sim>=.7?name:null,raw:(nameText+' |'+numText).replace(/\s+/g,' ').trim()};
 }
 function dbgText(){return dbg?['Card Vault scan log',...dbg.notes,...dbg.items.map(x=>`--- ${x.label} ---\n${x.text}`)].join('\n'):''}
@@ -514,29 +516,39 @@ function dbgHTML(){if(!dbg)return '';return `<details class="dbg"><summary>What 
   <button type="button" class="ghost" id="dbgcopy">Copy scan log</button>
   <ul>${dbg.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>
   ${dbg.items.map(x=>`<div class="dbgi"><b>${esc(x.label)}</b>${x.img?`<img src="${x.img}" alt="">`:''}<pre>${esc(x.text)}</pre></div>`).join('')}</details>`}
-async function scan(file,guide,info,hint){
-  const box=$('scanbox');const url=URL.createObjectURL(file);dbg={notes:[],items:[]};
+async function prepare(file,guide,hint){
+  const bmp=await createImageBitmap(file);let src=document.createElement('canvas'),inner=null;
+  if(hint){const xs=hint.map(p=>p.x),ys=hint.map(p=>p.y);guide={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)}}
+  if(guide){ // crop to the frame / locked outline plus a margin for edge finding
+    const pad=.15,x=Math.max(0,guide.x-guide.w*pad),y=Math.max(0,guide.y-guide.h*pad),x2=Math.min(1,guide.x+guide.w*(1+pad)),y2=Math.min(1,guide.y+guide.h*(1+pad));
+    src.width=Math.round((x2-x)*bmp.width);src.height=Math.round((y2-y)*bmp.height);src.getContext('2d').drawImage(bmp,x*bmp.width,y*bmp.height,src.width,src.height,0,0,src.width,src.height);
+    inner={x:(Math.max(0,guide.x)-x)*bmp.width,y:(Math.max(0,guide.y)-y)*bmp.height,w:Math.min(guide.w,1)*bmp.width,h:Math.min(guide.h,1)*bmp.height};
+    if(hint)hint=hint.map(p=>({x:(p.x-x)*bmp.width,y:(p.y-y)*bmp.height}));
+  }else{src.width=bmp.width;src.height=bmp.height;src.getContext('2d').drawImage(bmp,0,0)}
+  const size=`${bmp.width}×${bmp.height}`;bmp.close?.();
+  const f=await flatten(src,inner,hint);
+  return {...f,size,area:`${src.width}×${src.height}`,why:f.why+(f.found?'':inner?' — used the frame instead':' — used the whole photo')};
+}
+async function scan(file,guide,info,hint,extras){
+  const box=$('scanbox');const url=URL.createObjectURL(file);dbg={notes:[],items:[]};dbgTag='';
   const show=(head,sub,img,full)=>{box.innerHTML=`<div class="scanprev"><img src="${img||url}" alt="Card as read"><div><b>${head}</b><div class="muted" id="scanst">${sub}</div></div></div>${full?dbgHTML():''}`};
   show('Reading card…','Loading scanner (first time ~15s)');$('sres').innerHTML='';
   const st=m=>{const e=$('scanst');if(e)e.textContent=m};let flat=null;
   try{
-    const bmp=await createImageBitmap(file);let src=document.createElement('canvas'),inner=null;
-    dbg.notes.push('Source: '+(info||`photo from albums ${bmp.width}×${bmp.height}`));
-    if(hint){ // live camera locked onto the card: crop around that outline
-      const xs=hint.map(p=>p.x),ys=hint.map(p=>p.y);guide={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};
-    }
-    if(guide){ // crop to the on-screen frame plus a generous margin for edge finding
-      const pad=.15,x=Math.max(0,guide.x-guide.w*pad),y=Math.max(0,guide.y-guide.h*pad),x2=Math.min(1,guide.x+guide.w*(1+pad)),y2=Math.min(1,guide.y+guide.h*(1+pad));
-      src.width=Math.round((x2-x)*bmp.width);src.height=Math.round((y2-y)*bmp.height);src.getContext('2d').drawImage(bmp,x*bmp.width,y*bmp.height,src.width,src.height,0,0,src.width,src.height);
-      inner={x:(Math.max(0,guide.x)-x)*bmp.width,y:(Math.max(0,guide.y)-y)*bmp.height,w:Math.min(guide.w,1)*bmp.width,h:Math.min(guide.h,1)*bmp.height};
-      if(hint)hint=hint.map(p=>({x:(p.x-x)*bmp.width,y:(p.y-y)*bmp.height}));
-    }else{src.width=bmp.width;src.height=bmp.height;src.getContext('2d').drawImage(bmp,0,0)}
-    dbg.notes.push(`Area searched: ${src.width}×${src.height}`);
     const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[]),loadCV().catch(()=>null)]);
-    st('Finding card edges…');const {canvas:card,found,why}=await flatten(src,inner,hint);
-    dbg.notes.push('Edges: '+why+(found?'':inner?' — used the yellow frame instead':' — used the whole photo'));
-    flat=card.toDataURL('image/jpeg',.7);show('Reading card…',found?'Card found':'Edges not found — using the frame',flat);
-    const r=await readCard(card,w,dict,st);
+    st('Finding card edges…');const P=await prepare(file,guide,hint);
+    dbg.notes.push('Source: '+(info||`photo from albums ${P.size}`));dbg.notes.push(`Area searched: ${P.area}`);dbg.notes.push('Edges: '+P.why);
+    flat=P.canvas.toDataURL('image/jpeg',.7);show('Reading card…',P.found?'Card found':'Edges not found — using the frame',flat);
+    const r=await readCard(P.canvas,w,dict,st);
+    dbg.notes.push(`Main photo: name ${r.name?r.name.name+' ('+Math.round(r.name.sim*100)+'%)':'none'} · number ${r.num?r.num.n+'/'+r.num.tot:'none'}`);
+    // fill gaps from the backup frames saved while you were framing the card
+    for(let i=0;i<(extras||[]).length&&(!r.num||!r.name);i++){
+      st(`Checking backup shot ${i+1}…`);dbgTag=` · backup ${i+1}`;
+      try{const P2=await prepare(extras[i].blob,null,extras[i].quad),r2=await readCard(P2.canvas,w,dict,st,{num:!r.num,name:!r.name});
+        dbg.notes.push(`Backup shot ${i+1} (${P2.size}): ${P2.why} · name ${r2.name?r2.name.name:'–'} · number ${r2.num?r2.num.n+'/'+r2.num.tot:'–'}`);
+        if(!r.num&&r2.num)r.num=r2.num;if(!r.name&&r2.name)r.name=r2.name;r.numText+=' '+r2.numText}catch(e){}
+    }
+    dbgTag='';
     dbg.notes.push(`Matched name: ${r.name?r.name.name+' ('+Math.round(r.name.sim*100)+'%)':'none'} · number: ${r.num?r.num.n+'/'+r.num.tot:'none'}`);
     st('Finding your card…');
     let cand=[];
@@ -562,7 +574,7 @@ async function scan(file,guide,info,hint){
     if(results[0]){$('sq').value=r.name?r.name.name:results[0].name;$('sset').value=r.num?r.num.n:''}
     show(results.length?(best?'Found it — confirm below':'Pick the right one'):'No match',`Read: ${esc(r.name?r.name.name:'no name')} · ${esc(r.num?r.num.n+'/'+r.num.tot:'no number')}`,flat,true);
     renderResults(best);
-  }catch(e){dbg.notes.push('Error: '+(e.message||e));show('Scan failed',esc(e.message||e)+'. You can still search by name above.',flat,true)}
+  }catch(e){dbgTag='';dbg.notes.push('Error: '+(e.message||e));show('Scan failed',esc(e.message||e)+'. You can still search by name above.',flat,true)}
 }
 async function doSearch(){
   const name=$('sq').value.trim(),extra=$('sset').value.trim();if(!name)return;
@@ -639,16 +651,20 @@ function backup(){return JSON.stringify({v:1,cards,hist},null,1)}
 function restore(txt){try{const j=JSON.parse(txt);if(!Array.isArray(j.cards))throw 0;cards=j.cards;hist=j.hist||{};persist();close();renderAll();toast('Imported '+cards.length+' cards')}catch(e){toast('That file isn’t a Card Vault backup')}}
 
 /* ---------- Live camera ---------- */
-let stream=null,liveT=0,liveHist=[],lockQ=null,stableN=0,shooting=false,autoOn=load('cv.auto',true);
+let stream=null,liveT=0,liveHist=[],lockQ=null,stableN=0,shooting=false,bgFrames=[],bgLast=0,bgBusy=false;
 function quadDist(a,b){const A=orderQuad(a),B=orderQuad(b);return Math.max(...A.map((p,i)=>Math.hypot(p.x-B[i].x,p.y-B[i].y)))}
 function vidMap(){const v=$('vid'),vr=v.getBoundingClientRect(),s=Math.max(vr.width/v.videoWidth,vr.height/v.videoHeight);return {v,vr,s,ox:(vr.width-v.videoWidth*s)/2,oy:(vr.height-v.videoHeight*s)/2}}
 function drawOv(q,locked){
   const o=$('ov'),d=devicePixelRatio||1;if(o.width!==o.clientWidth*d){o.width=o.clientWidth*d;o.height=o.clientHeight*d}
   const g=o.getContext('2d');g.clearRect(0,0,o.width,o.height);if(!q)return;
   const {v,s,ox,oy}=vidMap();g.beginPath();q.forEach((p,i)=>{const x=(p.x*v.videoWidth*s+ox)*d,y=(p.y*v.videoHeight*s+oy)*d;i?g.lineTo(x,y):g.moveTo(x,y)});g.closePath();
-  g.lineWidth=4*d;g.strokeStyle=locked?'#3fd18b':'#ffcb05';g.fillStyle=locked?'rgba(63,209,139,.15)':'rgba(255,203,5,.08)';g.fill();g.stroke();
+  g.setLineDash([10*d,8*d]);g.lineWidth=2*d;g.strokeStyle=locked?'rgba(63,209,139,.75)':'rgba(255,255,255,.45)';g.stroke();
 }
-function setAuto(){$('autob').textContent=autoOn?'Auto-capture: on':'Auto-capture: off'}
+function grabBackup(q){ // quietly keep up to 3 recent sharp preview frames to help the scan
+  const v=$('vid');if(bgBusy||Date.now()-bgLast<900||!v.videoWidth)return;bgBusy=true;bgLast=Date.now();
+  const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
+  c.toBlob(b=>{bgBusy=false;if(b&&stream){bgFrames.push({blob:b,quad:q.map(p=>({...p})),t:Date.now()});if(bgFrames.length>3)bgFrames.shift()}},'image/jpeg',.93);
+}
 async function liveLoop(){
   let cv;try{cv=(await loadCV()).cv}catch(e){return}
   const v=$('vid'),sm=document.createElement('canvas');
@@ -661,14 +677,14 @@ async function liveLoop(){
       liveHist.push(q);if(liveHist.length>3)liveHist.shift();
       const steady=q&&liveHist.length===3&&liveHist.every(h=>h&&quadDist(h,q)<.035);
       if(q)lockQ={q,t:Date.now()};stableN=steady?stableN+1:0;
-      drawOv(q,steady);document.querySelector('.guide').style.opacity=q?'0':'';
-      $('camst').textContent=!q?'Looking for a card…':steady?(autoOn?(stableN>=3?'Got it!':'Locked — hold still…'):'Locked — tap the shutter'):'Card found — hold steady';
-      if(autoOn&&stableN>=3){shoot();return}
+      drawOv(q,steady);
+      if(steady&&stableN>=2)grabBackup(q);
+      $('camst').textContent=!q?'Fit the card in the frame · avoid glare':steady?`Ready — tap the shutter${bgFrames.length?` · ${bgFrames.length} backup shot${bgFrames.length>1?'s':''}`:''}`:'Card detected — hold steady';
     }
     liveT=setTimeout(tick,150)};
   tick();
 }
-function stopCam(){clearTimeout(liveT);document.querySelector('.guide').style.opacity='';liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
+function stopCam(){clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
 function camErr(m){const e=$('camerr');e.innerHTML=m;e.style.display='block';$('shoot').style.display='none'}
 async function startCam(){
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
@@ -678,7 +694,7 @@ async function startCam(){
     const tr=stream.getVideoTracks()[0];
     try{const c=tr.getCapabilities?.()||{},adv={};if(c.focusMode?.includes('continuous'))adv.focusMode='continuous';
       await tr.applyConstraints({width:{ideal:c.width?.max||3840},height:{ideal:c.height?.max||2160},...(Object.keys(adv).length?{advanced:[adv]}:{})})}catch(e){}
-    $('vid').srcObject=stream;await $('vid').play().catch(()=>{});setAuto();$('camst').textContent='Loading card finder…';liveLoop();loadTess().catch(()=>{});loadDict().catch(()=>{});
+    $('vid').srcObject=stream;await $('vid').play().catch(()=>{});bgFrames=[];bgLast=0;liveLoop();loadTess().catch(()=>{});loadDict().catch(()=>{});
     const ss=tr.getSettings?.()||{};$('camres').textContent=ss.width?` · camera ${ss.width}×${ss.height}`:'';
   }catch(e){
     camErr(e.name==='NotAllowedError'?'<b>Camera permission is blocked.</b><br>In Chrome: tap the icon left of the address → Permissions → Camera → Allow, then reload. Or use <b>Albums</b>.':e.name==='NotFoundError'?'<b>No camera found.</b> Use <b>Albums</b>.':'<b>Camera error:</b> '+esc(e.message||e.name)+'. Use <b>Albums</b>.');
@@ -708,9 +724,9 @@ async function shoot(){
   if(!blob){const cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;cv.getContext('2d').drawImage(v,0,0);
     blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',.95));info+=`used video frame ${v.videoWidth}×${v.videoHeight}`}
   if(hint)info+=' · live outline locked';
-  $('shoot').disabled=false;shooting=false;stopCam();if(blob)scan(blob,guide,info,hint);
+  const extras=bgFrames.filter(f=>Date.now()-f.t<8000).reverse();bgFrames=[];
+  $('shoot').disabled=false;shooting=false;stopCam();if(blob)scan(blob,guide,info,hint,extras);
 }
-$('autob').onclick=()=>{autoOn=!autoOn;save('cv.auto',autoOn);setAuto();stableN=0};
 $('shoot').onclick=shoot;$('camx').onclick=stopCam;
 $('cam').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f){stopCam();scan(f)}};
 
