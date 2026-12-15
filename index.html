@@ -392,9 +392,9 @@ function detectQuad(cv,src,maxSide){
   const sc=Math.min(1,(maxSide||800)/Math.max(src.width,src.height)),w=Math.round(src.width*sc),h=Math.round(src.height*sc);
   const sm=document.createElement('canvas');sm.width=w;sm.height=h;sm.getContext('2d').drawImage(src,0,0,w,h);
   const m=cv.imread(sm),g=new cv.Mat(),e=new cv.Mat(),e2=new cv.Mat(),hsv=new cv.Mat(),rgb=new cv.Mat(),ch=new cv.MatVector(),L=new cv.Mat(),inv=new cv.Mat(),dm=new cv.Mat();
-  let segs=[],dist,md=Math.min(w,h);
+  let segs=[],dist,md=Math.min(w,h),px;
   try{
-    cv.cvtColor(m,g,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(g,g,new cv.Size(5,5),0);
+    px=m.data.slice();cv.cvtColor(m,g,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(g,g,new cv.Size(5,5),0);
     const hist=new Uint32Array(256);for(const v of g.data)hist[v]++;let acc=0,med=128;for(let i=0;i<256;i++){acc+=hist[i];if(acc>=g.data.length/2){med=i;break}}
     cv.Canny(g,e,Math.max(10,.5*med),Math.min(255,1.2*med));
     cv.cvtColor(m,rgb,cv.COLOR_RGBA2RGB);cv.cvtColor(rgb,hsv,cv.COLOR_RGB2HSV);cv.split(hsv,ch);const S=ch.get(1);cv.GaussianBlur(S,S,new cv.Size(5,5),0);cv.Canny(S,e2,30,90);cv.bitwise_or(e,e2,e);S.delete();
@@ -415,6 +415,17 @@ function detectQuad(cv,src,maxSide){
   const inter=(l1,l2)=>{const det=l1[0]*l2[1]-l2[0]*l1[1];return Math.abs(det)<1e-6?null:{x:(l1[2]*l2[1]-l2[2]*l1[1])/det,y:(l1[0]*l2[2]-l2[0]*l1[2])/det}};
   const quadOf=o=>{const a0=ln(th,o[0]),a1=ln(th,o[1]),b0=ln(th+Math.PI/2,o[2]),b1=ln(th+Math.PI/2,o[3]);return [inter(a0,b0),inter(a0,b1),inter(a1,b1),inter(a1,b0)]};
   const side=(p1,p2)=>{let hit=0;const n=40;for(let i=0;i<n;i++){const t=.05+.9*i/(n-1),x=Math.floor(p1.x+(p2.x-p1.x)*t),y=Math.floor(p1.y+(p2.y-p1.y)*t);if(x>=0&&x<w&&y>=0&&y<h&&dist[y*w+x]<2.5)hit++}return hit/n};
+  // does it look like a card? an even-coloured border strip just inside all 4 sides that contrasts with what's outside
+  const at=(x,y)=>{x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=w||y>=h)return null;const k=(y*w+x)*4;return [px[k],px[k+1],px[k+2]]};
+  const border=P=>{const cx=(P[0].x+P[1].x+P[2].x+P[3].x)/4,cy=(P[0].y+P[1].y+P[2].y+P[3].y)/4,ins=[],outs=[];
+    for(let q=0;q<4;q++){const a=P[q],b=P[(q+1)%4];for(let i=1;i<=16;i++){const t=i/17,x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t,dx=cx-x,dy=cy-y,dl=Math.hypot(dx,dy)||1;
+      const s1=Math.max(2,md*.012),p1=at(x+dx/dl*s1,y+dy/dl*s1),p2=at(x-dx/dl*s1*1.5,y-dy/dl*s1*1.5);if(p1)ins.push(p1);if(p2&&p1)outs.push([p1,p2])}}
+    if(ins.length<30)return 0;
+    // robust to fingers over the border: what share of the strip matches its typical colour, and what share contrasts with outside
+    const med=[0,1,2].map(c=>{const a=ins.map(v=>v[c]).sort((x,y)=>x-y);return a[a.length>>1]});
+    const same=ins.filter(v=>Math.hypot(v[0]-med[0],v[1]-med[1],v[2]-med[2])<45).length/ins.length;
+    const con=outs.filter(([a,b])=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])>30).length/(outs.length||1);
+    return same*same*Math.min(1,con/.6)};
   let best=null;
   for(let i=0;i<A.length;i++)for(let j=i+1;j<A.length;j++){const a0=Math.min(A[i],A[j]),a1=Math.max(A[i],A[j]),da=a1-a0;if(da<md*.15)continue;
     for(let k=0;k<B.length;k++)for(let l=k+1;l<B.length;l++){const b0=Math.min(B[k],B[l]),b1=Math.max(B[k],B[l]),db=b1-b0;if(db<md*.15)continue;
@@ -424,7 +435,8 @@ function detectQuad(cv,src,maxSide){
       const area=da*db/(w*h);cov/=4;if(!ok||area<.08||cov<.5)continue;
       // cards are shot upright: a sideways outline is usually half a card (art box to bottom edge)
       const xs=P.map(p=>p.x),ys=P.map(p=>p.y),upright=(Math.max(...ys)-Math.min(...ys))>=(Math.max(...xs)-Math.min(...xs))*.95;
-      const score=area*cov**3*(.5+mins)*(upright?1:.3);if(!best||score>best.score)best={score,o:[a0,a1,b0,b1],cov,area}}}
+      const bq=border(P);if(bq<.15)continue;
+      const score=area*cov**3*(.5+mins)*(upright?1:.3)*bq;if(!best||score>best.score)best={score,o:[a0,a1,b0,b1],cov,area,bq}}}
   if(!best)return null;
   // grow outward: a strong inner frame often sits just inside the card's real edge
   let o=best.o.slice();const sideIdx=[[0,1],[1,2],[2,3],[3,0]],which={0:0,3:1,1:2,2:3}; // o idx -> quad side (a0:P0-P1, b1:P1-P2, a1:P2-P3, b0:P3-P0)
@@ -432,7 +444,7 @@ function detectQuad(cv,src,maxSide){
   for(let it=0;it<2;it++)for(const[idx,pool,sign]of[[0,A,-1],[1,A,1],[2,B,-1],[3,B,1]]){
     const size=idx<2?o[1]-o[0]:o[3]-o[2];
     const outs=pool.filter(v=>(v-o[idx])*sign>0&&(v-o[idx])*sign<=.12*size).sort((p,q)=>(q-o[idx])*sign-(p-o[idx])*sign);
-    for(const v of outs){const t=o.slice();t[idx]=v;if(sideCov(t,idx)>=.45){o=t;break}}}
+    for(const v of outs){const t=o.slice();t[idx]=v;if(sideCov(t,idx)>=.45&&border(quadOf(t))>=Math.max(.15,border(quadOf(o))*.8)){o=t;break}}}
   const da=o[1]-o[0],db=o[3]-o[2];if(Math.min(da,db)/Math.max(da,db)<.6||Math.min(da,db)/Math.max(da,db)>.82)o=best.o;
   // refine each side on its own so tilted (perspective) cards fit: snap to the best nearby segment line
   let Q=quadOf(o);const cx=Q.reduce((t,p)=>t+p.x,0)/4,cy=Q.reduce((t,p)=>t+p.y,0)/4;
@@ -452,7 +464,7 @@ function detectQuad(cv,src,maxSide){
   const R=corners(lines);
   if(R.every(p=>p&&p.x>-w*.05&&p.x<w*1.05&&p.y>-h*.05&&p.y<h*1.05))Q=R;
   const ar=Math.abs(Q.reduce((t,p,i)=>{const q=Q[(i+1)%4];return t+p.x*q.y-q.x*p.y},0))/2/(w*h);
-  return {quad:Q.map(p=>({x:p.x/sc,y:p.y/sc})),cov:best.cov,area:ar};
+  return {quad:Q.map(p=>({x:p.x/sc,y:p.y/sc})),cov:best.cov,area:ar,bq:best.bq};
 }
 function orderQuad(q){ // tl,tr,br,bl with the card upright (portrait)
   const s=q.slice().sort((a,b)=>(a.x+a.y)-(b.x+b.y)),tl=s[0],br=s[3],rest=[s[1],s[2]].sort((a,b)=>(a.y-a.x)-(b.y-b.x)),tr=rest[0],bl=rest[1];
@@ -465,17 +477,24 @@ function warp(cv,src,quad,out){
     f=cv.matFromArray(4,1,cv.CV_32FC2,P.flatMap(p=>[p.x*S,p.y*S])),t=cv.matFromArray(4,1,cv.CV_32FC2,[0,0,CW,0,CW,CH,0,CH]),M=cv.getPerspectiveTransform(f,t);
   cv.warpPerspective(bm,dm,M,new cv.Size(CW,CH),cv.INTER_CUBIC);cv.imshow(out,dm);[bm,dm,f,t,M].forEach(x=>x.delete());
 }
+function darkShare(c){const o=document.createElement('canvas');o.width=60;o.height=84;const g=o.getContext('2d',{willReadFrequently:true});g.drawImage(c,0,0,60,84);
+  const d=g.getImageData(0,0,60,84).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i]*.3+d[i+1]*.59+d[i+2]*.11<40)n++;return n/(60*84)}
 async function flatten(src,fallback,hint){
   const out=document.createElement('canvas');out.width=CW;out.height=CH;
-  const plain=why=>{const f=fallback||{x:0,y:0,w:src.width,h:src.height};out.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,CW,CH);return {canvas:out,found:false,why}};
+  const f=fallback||{x:0,y:0,w:src.width,h:src.height},frame=document.createElement('canvas'),fk=Math.min(1,1600/f.w);
+  frame.width=Math.round(f.w*fk);frame.height=Math.round(f.h*fk);frame.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,frame.width,frame.height);
+  const plain=why=>{out.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,CW,CH);return {canvas:out,frame,found:false,why}};
   let cv;try{cv=(await loadCV()).cv}catch(e){return plain('edge finder failed to load')}
   let r=null;try{r=detectQuad(cv,src,900)}catch(e){}
-  if(r&&hint){ // trust the live-camera outline when the still-photo search disagrees
-    const qa=q=>Math.abs(q.reduce((t,p,i)=>{const n=q[(i+1)%4];return t+p.x*n.y-n.x*p.y},0))/2,size=Math.sqrt(qa(hint));
-    if(qa(r.quad)<qa(hint)*.75||quadDist(r.quad,hint)>size*.12)r=null}
-  if(r){warp(cv,src,r.quad,out);return {canvas:out,found:true,why:`card found (${Math.round(r.area*100)}% of area, edges ${Math.round(r.cov*100)}% visible)`}}
-  if(hint){warp(cv,src,hint,out);return {canvas:out,found:true,why:'used the outline locked in the live camera'}}
-  return plain('card edges not found');
+  const qa=q=>Math.abs(q.reduce((t,p,i)=>{const n=q[(i+1)%4];return t+p.x*n.y-n.x*p.y},0))/2;
+  const tries=[];
+  if(r)tries.push([r.quad,`card found (${Math.round(r.area*100)}% of area, edges ${Math.round(r.cov*100)}% visible, border ${Math.round((r.bq||0)*100)}%)`]);
+  if(hint)tries.push([hint,'used the outline locked in the live camera']);
+  // when the still photo and the live outline disagree, trust whichever looks more like a card
+  if(r&&hint&&(qa(r.quad)<qa(hint)*.75||quadDist(r.quad,hint)>Math.sqrt(qa(hint))*.12)&&(r.bq||0)<.3)tries.reverse();
+  const bad=[];
+  for(const [q,why] of tries){warp(cv,src,q,out);const dk=darkShare(out);if(dk<.55)return {canvas:out,frame,found:true,why:why+(bad.length?` (after skipping: ${bad.join('; ')})`:'')};bad.push(`${why.split(' (')[0]} looked ${Math.round(dk*100)}% dark`)}
+  return plain(bad.length?'outline looked wrong ('+bad.join('; ')+')':'card edges not found');
 }
 function region(c,x0,y0,x1,y1,scale,invert,bin=true){
   const sw=(x1-x0)*c.width,sh=(y1-y0)*c.height,o=document.createElement('canvas');o.width=Math.round(sw*scale);o.height=Math.round(sh*scale);
@@ -523,6 +542,10 @@ async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
     if((!name||name.sim<.75)&&!opt.fast){st('Looking closer…');const t=await ocr(w,region(card,0,0,1,.5,.6,false,false),'3','','Top half (fallback)');const n2=snapName(t,dict);if(n2&&(!name||n2.sim>name.sim))name=n2;nameText+=' '+t.slice(0,60)}}
   return {num,numText,name:name&&name.sim>=.7?name:null,raw:(nameText+' |'+numText).replace(/\s+/g,' ').trim()};
 }
+async function readLoose(c,w,dict){ // read the framed area as-is, the way a person would
+  let t='';for(const bin of [false,true])t+='\n'+await ocr(w,region(c,0,0,1,1,1,false,bin),'11','',`Whole frame${bin?' clean':''}`);
+  const name=snapName(t,dict);return {num:parseNum(t),name:name&&name.sim>=.75?name:null,numText:t};
+}
 function dbgText(){return dbg?['Card Vault scan log',...dbg.notes,...dbg.items.map(x=>`--- ${x.label} ---\n${x.text}`)].join('\n'):''}
 function dbgHTML(){if(!dbg)return '';return `<details class="dbg"><summary>What the scanner saw (${dbg.items.length} reads)</summary>
   <button type="button" class="ghost" id="dbgcopy">Copy scan log</button>
@@ -564,6 +587,8 @@ async function scan(file,guide,info,hint,extras){
       // a backup that was already read while you framed the card doesn't need reading again
       let r1=sh.f&&sh.f.res;
       if(!r1){st(`Reading ${sh.label}…`);dbgTag=sh.label==='your photo'?'':' · '+sh.label;r1=await readCard(sh.P.canvas,w,dict,st)}
+      if((!r1.num||!r1.name)&&sh.P.frame&&!sh.loose){st(`Reading ${sh.label} as-is…`);sh.loose=1;const r2=await readLoose(sh.P.frame,w,dict);
+        r1={...r1,num:r1.num||r2.num,name:r1.name||r2.name,numText:(r1.numText||'')+' '+r2.numText}}
       dbgTag='';ev.push({...sh,r:r1,wt:(sh.label==='your photo'?1.2:1)*(.5+rel)});numText+=' '+(r1.numText||'');
       dbg.notes.push(`${sh.label[0].toUpperCase()+sh.label.slice(1)} (sharpness ${sh.sharp}${sh.f&&sh.f.res?', read live':''}): name ${r1.name?r1.name.name:'–'} · number ${r1.num?r1.num.n+'/'+r1.num.tot:'–'}`);
       // stop once two shots agree on the number and the name is settled
@@ -595,6 +620,7 @@ async function scan(file,guide,info,hint,extras){
     const esc2=x=>String(x).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
     for(const x of cand){const c=x.c;if(!c.setTotal)continue;const id=String(c.localId).replace(/^0+(?=\d)/,'');
       if(new RegExp(`(^|\\D)0*${esc2(id)}\\s?.?\\s?0?${c.setTotal}(\\D|$)`).test(sq))x.s+=4}
+    {const m=new Map();for(const x of cand){const o=m.get(x.c.id);if(!o||x.s>o.s)m.set(x.c.id,x)}cand=[...m.values()]}
     cand.sort((a,b)=>b.s-a.s);results=cand.map(x=>x.c).filter((c,i,a)=>a.findIndex(y=>y.id===c.id)===i).slice(0,60);
     const uniq=cand.filter((x,i,a)=>a.findIndex(y=>y.c.id===x.c.id)===i),top=uniq[0],best=top&&((top.s>=5&&(!uniq[1]||uniq[1].s<top.s))||(uniq.length===1&&top.s>=3));
     dbg.notes.push('Top picks: '+(cand.slice(0,5).map(x=>`${x.c.name} ${x.c.setName} #${x.c.localId} [score ${x.s}]`).join(' · ')||'none'));
@@ -717,9 +743,12 @@ async function liveLoop(){
   const tick=()=>{
     if(!stream||!$('camv').classList.contains('open'))return;
     if(v.videoWidth&&!shooting){
-      const k=Math.min(1,480/Math.max(v.videoWidth,v.videoHeight));sm.width=Math.round(v.videoWidth*k);sm.height=Math.round(v.videoHeight*k);sm.getContext('2d').drawImage(v,0,0,sm.width,sm.height);
+      const {vr,s,ox,oy}=vidMap(),gr=document.querySelector('.guide').getBoundingClientRect();
+      const gx=(gr.left-vr.left-ox)/s,gy=(gr.top-vr.top-oy)/s,gw=gr.width/s,gh=gr.height/s,pad=.1;
+      const cx=Math.max(0,gx-gw*pad),cy=Math.max(0,gy-gh*pad),cw=Math.min(v.videoWidth,gx+gw*(1+pad))-cx,ch=Math.min(v.videoHeight,gy+gh*(1+pad))-cy;
+      const k=Math.min(1,480/Math.max(cw,ch));sm.width=Math.round(cw*k);sm.height=Math.round(ch*k);sm.getContext('2d').drawImage(v,cx,cy,cw,ch,0,0,sm.width,sm.height);
       let r=null;try{r=detectQuad(cv,sm,480)}catch(e){}
-      const q=r&&r.area>.06?r.quad.map(p=>({x:p.x/sm.width,y:p.y/sm.height})):null;
+      const q=r&&r.area>.15?r.quad.map(p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight})):null;
       liveHist.push(q);if(liveHist.length>3)liveHist.shift();
       const steady=q&&liveHist.length===3&&liveHist.every(h=>h&&quadDist(h,q)<.035);
       if(q)lockQ={q,t:Date.now()};stableN=steady?stableN+1:0;
