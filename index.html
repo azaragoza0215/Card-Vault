@@ -603,16 +603,28 @@ async function scan(file,guide,info,hint,extras){
     dbg.notes.push(`Matched name: ${r.name?r.name.name+' ('+Math.round(r.name.sim*100)+'%)':'none'} · number: ${r.num?r.num.n+'/'+r.num.tot:'none'}`);
     st('Finding your card…');
     let cand=[];
+    // names on the card can carry suffixes that aren't text (the "ex" logo, V, VMAX, GX…): treat "Gyarados ex" as a strong match for "Gyarados"
+    const SUF=/^(ex|v|vmax|vstar|gx|break|lvx|prime|legend|star|δ|deltaspecies|radiant|tagteam)?$/;
+    const nameScore=c=>{const k=norm(c.name);let best=0;
+      mv.forEach((x,i)=>{const b=x.v.k,top=i===0;let sc=0;
+        if(k===b)sc=top?5:4;else if(k.startsWith(b)&&SUF.test(k.slice(b.length)))sc=top?4.5:3.5;else if(k.includes(b))sc=top?3.5:2.5;
+        else if(b.length>=5&&k.includes(b.slice(0,5)))sc=2;best=Math.max(best,sc)});return best};
     if(r.num){
-      const ids=[r.num.n,r.num.n.padStart(2,'0'),r.num.n.padStart(3,'0')].filter((x,i,a)=>a.indexOf(x)===i).join('|');
-      const all=await briefs(await dex('/cards?localId=eq:'+encodeURIComponent(ids)));
+      const n=+r.num.n,ids=[r.num.n,r.num.n.padStart(2,'0'),r.num.n.padStart(3,'0')].filter((x,i,a)=>a.indexOf(x)===i);
+      let all=await briefs(await dex('/cards?localId=eq:'+encodeURIComponent(ids.join('|'))));
+      if(!all.length){ // fallback: one number at a time, loose match, then keep exact numbers only
+        for(const id of ids){const b=await briefs(await dex('/cards?localId='+encodeURIComponent(id)));all=all.concat(b.filter(c=>/^\d+$/.test(c.localId)&&+c.localId===n))}
+        all=all.filter((c,i,a)=>a.findIndex(y=>y.id===c.id)===i)}
       const inSet=all.filter(c=>String(c.setTotal)===r.num.tot);
-      const nameScore=c=>{const k=norm(c.name);const hit=mv.find(x=>x.v.k===k);if(hit)return hit===mv[0]?5:4;return mv.some(x=>k.includes(x.v.k.slice(0,5)))?3:0};
+      dbg.notes.push(`Number lookup #${r.num.n}: ${all.length} card${all.length===1?'':'s'} found, ${inSet.length} in a set of ${r.num.tot}${inSet.length?' ('+inSet.slice(0,4).map(c=>c.name+' · '+c.setName).join(', ')+')':''}`);
       cand=(inSet.length?inSet:all).map(c=>({c,s:(inSet.length?2:0)+nameScore(c)}));
     }
-    if(r.name&&!cand.some(x=>x.s>=6)){
-      for(const [i,nm] of mv.slice(0,2).entries()){const b=await briefs(await dex('/cards?name=eq:'+encodeURIComponent(nm.v.name)));
-        cand=cand.concat(b.reverse().map(c=>({c,s:(i?2:3)+(r.num&&+c.localId===+r.num.n?3:0)+(r.num&&String(c.setTotal)===r.num.tot?2:0)})))}
+    if(r.name&&!cand.some(x=>x.s>=6.5)){
+      // loose name search: also brings back "Gyarados ex", "Gyarados V", "Dark Gyarados"…
+      for(const nm of mv.slice(0,2)){const b=await briefs(await dex('/cards?name='+encodeURIComponent(nm.v.name)));
+        const keep=b.filter(c=>norm(c.name).includes(nm.v.k));
+        dbg.notes.push(`Name lookup "${nm.v.name}": ${keep.length} card${keep.length===1?'':'s'}`);
+        cand=cand.concat(keep.reverse().map(c=>({c,s:nameScore(c)-1+(r.num&&/^\d+$/.test(c.localId)&&+c.localId===+r.num.n?3:0)+(r.num&&String(c.setTotal)===r.num.tot?2:0)})))}
     }
     if(!r.num&&!r.name)throw new Error('Couldn’t read the name or number. Fill the frame with the card, avoid glare, and hold steady');
     // confirm against the raw number text even when the slash was misread (4/62 -> 462)
