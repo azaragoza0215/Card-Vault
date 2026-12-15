@@ -184,11 +184,11 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2';
+const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2', PPT_KEY='pokeprice_free_db11a78b4f1909864c365b289783dac0c20c11b27ec8c51f';
 const K={cards:'cv.cards',hist:'cv.history',set:'cv.settings',last:'cv.lastRefresh'};
 const load=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('Could not save on this device')}};
-let cards=load(K.cards,[]), hist=load(K.hist,{}), settings=load(K.set,{pptKey:''}), range=load('cv.range','3M');
+let cards=load(K.cards,[]), hist=load(K.hist,{}), range=load('cv.range','3M');
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>n==null||isNaN(n)?'—':'$'+Number(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -199,7 +199,7 @@ const VNAMES={normal:'Normal',holofoil:'Holo',reverseHolofoil:'Reverse Holo','1s
 let toastT;
 function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
 
-function unit(c){if(c.manual!=null&&c.manual!=='')return +c.manual;return c.graded?(c.gradedPrice??null):(c.rawPrice??null)}
+function unit(c){if(c.manual!=null&&c.manual!=='')return +c.manual;return c.graded?(c.gradedPrice??c.rawPrice??null):(c.rawPrice??null)}
 function cval(c){const u=unit(c);return u==null?0:u*(c.qty||1)}
 function total(){return cards.reduce((s,c)=>s+cval(c),0)}
 function persist(){save(K.cards,cards);hist[today()]=+total().toFixed(2);save(K.hist,hist)}
@@ -283,10 +283,9 @@ const vname=v=>VNAMES[v]||String(v).replace(/[-_]/g,' ').replace(/\b\w/g,m=>m.to
 function gradeKey(g){return g.grader.toLowerCase()+String(g.grade).replace('.','_')}
 function num(x){if(typeof x==='number')return x;if(x&&typeof x==='object'){for(const k of ['smartMarketPrice','marketPrice','medianPrice','averagePrice','avgPrice','average','median','price','value']){const v=x[k];if(typeof v==='number')return v;if(v&&typeof v==='object'&&typeof v.price==='number')return v.price}}return null}
 async function graded(c){
-  if(!settings.pptKey)throw new Error('nokey');
   const q=encodeURIComponent(c.name+' '+String(c.number).split('/')[0]);
   const url=c.tcgId?`${PPT}/cards?tcgPlayerId=${encodeURIComponent(c.tcgId)}&includeEbay=true`:`${PPT}/cards?search=${q}&includeEbay=true&limit=8`;
-  const r=await fetch(url,{headers:{Authorization:'Bearer '+settings.pptKey}});
+  const r=await fetch(url,{headers:{Authorization:'Bearer '+PPT_KEY}});
   if(!r.ok)throw new Error('Price Tracker error '+r.status);
   const j=await r.json();let arr=Array.isArray(j.data)?j.data:(j.data?[j.data]:[]);
   const n=String(c.number).split('/')[0].replace(/^0+/,'').toLowerCase(), sn=(c.set||'').toLowerCase();
@@ -308,7 +307,7 @@ async function refresh(silent){
     for(const c of cards){
       const prev=unit(c);
       if(got[c.id]){const pr=pricesOf(got[c.id]);c._prices=pr;const p=rawFrom(pr,c.variant);if(p!=null)c.rawPrice=p;c.tcgId=c.tcgId||tcgIdOf(got[c.id],c.variant)}
-      if(c.graded&&(c.gradedPrice==null||!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await graded(c);c.gUpdated=Date.now();if(g!=null)c.gradedPrice=g;else gerr=gerr||'Some graded cards had no recent sales'}catch(e){gerr=e.message==='nokey'?'Add a Price Tracker key in ⚙ for graded values':(e.message.startsWith('Price')?e.message:'Graded lookup blocked (network/CORS)')}}
+      if(c.graded&&(c.gradedPrice==null||!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await graded(c);c.gUpdated=Date.now();if(g!=null)c.gradedPrice=g;else gerr=gerr||'Some graded cards had no recent sales'}catch(e){gerr=e.message.startsWith('Price')?e.message:'Graded lookup blocked (network/CORS)'}}
       const now=unit(c);if(prev!=null&&now!=null&&prev!==now)c.prevUnit=prev;
       c.updated=Date.now();
     }
@@ -660,7 +659,7 @@ async function pickCard(b){
 }
 function formView(c,isNew){
   draft=JSON.parse(JSON.stringify(c));
-  const vs=Object.keys(draft._prices||{});const vopts=(vs.length?vs:[draft.variant||'normal']).map(v=>`<option value="${esc(v)}" ${v===draft.variant?'selected':''}>${esc(vname(v))}${draft._prices?.[v]?' — '+money(draft._prices[v].market??draft._prices[v].mid??draft._prices[v].low):''}</option>`).join('');
+  const vopts=variantOpts();
   const g=draft.graded||{grader:'PSA',grade:'10'};
   open(`<h3>${isNew?'Add':'Edit'} card<button data-x aria-label="Close">×</button></h3>
   <div class="pick">${draft.imgLarge||draft.img?`<img src="${esc(draft.imgLarge||draft.img)}" alt="">`:'<div class="ph"></div>'}<div><b style="font-size:18px">${esc(draft.name)}</b><div class="muted">${esc(draft.set)} · #${esc(draft.number)}</div></div></div>
@@ -675,10 +674,38 @@ function formView(c,isNew){
       <label>Quantity<input id="fq" type="number" min="1" step="1" value="${esc(draft.qty||1)}" inputmode="numeric"></label>
       <label>Manual value (optional)<input id="fm" type="number" min="0" step="0.01" value="${draft.manual??''}" placeholder="Auto" inputmode="decimal"></label>
     </div>
-    <div class="prices"><div><span>Raw market</span><b>${money(draft.rawPrice)}</b></div>${draft.graded?`<div><span>${esc(g.grader)} ${esc(g.grade)} (eBay sold)</span><b>${money(draft.gradedPrice)}</b></div>`:''}${draft.updated?`<div class="muted"><span>Updated</span><span>${ago(draft.updated)}</span></div>`:''}</div>
+    <div class="prices" id="pbox"></div>
     <div class="acts2">${isNew?'<span></span>':'<button type="button" class="danger" id="del">Delete</button>'}<button class="btn" style="flex:1 1 auto">${isNew?'Add to collection':'Save'}</button></div>
   </form>`);
-  draft._new=isNew;
+  draft._new=isNew;draft._gc={};
+  if(draft.graded&&draft.gradedPrice!=null)draft._gc[draft.graded.grader+' '+draft.graded.grade]={st:'ok',p:draft.gradedPrice};
+  renderPbox();if(draft.graded)lookupGraded();
+  // older cards may not have their printings' prices yet: fetch them in the background
+  if(!Object.keys(draft._prices||{}).length&&draft.id){const id=draft.uid;dex('/cards/'+encodeURIComponent(draft.id)).then(f=>{const pr=pricesOf(f);
+    if(!Object.keys(pr).length||!draft||draft.uid!==id||!$('fv'))return;draft._prices=pr;const cur=$('fv').value;$('fv').innerHTML=variantOpts(cur);renderPbox()}).catch(()=>{})}
+}
+function variantOpts(sel){sel=sel||draft.variant;const vs=Object.keys(draft._prices||{});
+  return (vs.length?vs:[draft.variant||'normal']).map(v=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(vname(v))}${draft._prices?.[v]?' — '+money(draft._prices[v].market??draft._prices[v].mid??draft._prices[v].low):''}</option>`).join('')}
+function formState(){const isG=document.querySelector('.seg .on')?.dataset.g==='1',m=($('fm')?.value||'').trim();
+  return {variant:$('fv').value,isG,g:{grader:$('fgr').value,grade:$('fgd').value},qty:Math.max(1,parseInt($('fq').value)||1),manual:m===''?null:+m}}
+function rawFor(v){const p=draft._prices?.[v];return p?(p.market??p.mid??p.low??null):(v===draft.variant?draft.rawPrice:null)}
+function renderPbox(){ // live preview only: nothing is saved until Add / Save
+  const box=$('pbox');if(!box||!draft)return;const f=formState(),raw=rawFor(f.variant),key=f.g.grader+' '+f.g.grade,gq=draft._gc[key];
+  let gp=null,gtxt='';
+  if(f.isG){if(!gq||gq.st==='loading')gtxt='<span class="muted">Looking up…</span>';else if(gq.st==='ok'){gp=gq.p;gtxt=money(gp)}else gtxt=`<span class="muted">${esc(gq.msg)}</span>`}
+  const fb=f.isG&&gp==null&&f.manual==null&&gq&&gq.st!=='loading',unitV=f.manual!=null?f.manual:f.isG?(gp??(fb?raw:null)):raw;
+  box.innerHTML=`<div><span>Raw market (${esc(vname(f.variant))})</span><b>${money(raw)}</b></div>`+
+    (f.isG?`<div><span>${esc(key)} (eBay sold)</span><b>${gtxt}</b></div>`:'')+
+    `<div style="border-top:1px solid var(--line);margin-top:6px;padding-top:6px"><span>Counts as${f.manual!=null?' (manual)':fb?' (raw price for now)':''}</span><b>${unitV==null?'—':money(unitV)+(f.qty>1?` × ${f.qty} = ${money(unitV*f.qty)}`:'')}</b></div>`+
+    (draft.updated&&!draft._new?`<div class="muted"><span>Prices updated</span><span>${ago(draft.updated)}</span></div>`:'');
+}
+async function lookupGraded(){
+  const f=formState();if(!f.isG)return;const key=f.g.grader+' '+f.g.grade;if(draft._gc[key])return renderPbox();
+  draft._gc[key]={st:'loading'};renderPbox();const d=draft;
+  try{const p=await graded({...d,variant:f.variant,graded:f.g});d._gc[key]=p!=null?{st:'ok',p}:{st:'none',msg:'No recent sales found'}}
+  catch(e){const code=+(String(e.message).match(/\d{3}/)||[0])[0];
+    d._gc[key]={st:'err',msg:code===401||code===403?'Needs a paid Price Tracker plan':code===429?'Daily lookup limit reached':code?'Lookup failed ('+code+')':'Lookup blocked (network)'}}
+  if(draft===d)renderPbox();
 }
 function readForm(){
   draft.variant=$('fv').value;draft.qty=Math.max(1,parseInt($('fq').value)||1);
@@ -687,33 +714,49 @@ function readForm(){
   const ng=isG?{grader:$('fgr').value,grade:$('fgd').value}:null;
   if(JSON.stringify(ng)!==JSON.stringify(draft.graded))draft.gradedPrice=null;
   draft.graded=ng;
+  if(ng){const gq=draft._gc?.[ng.grader+' '+ng.grade];if(gq?.st==='ok'){draft.gradedPrice=gq.p;draft.gUpdated=Date.now()}else if(gq&&gq.st!=='loading')draft.gUpdated=Date.now()}
   if(draft._prices&&draft._prices[draft.variant]){const v=draft._prices[draft.variant];draft.rawPrice=v.market??v.mid??v.low??null}
 }
 async function saveDraft(){
-  readForm();const isNew=draft._new;delete draft._new;
+  readForm();const isNew=draft._new;delete draft._new;const looked=draft.graded&&draft._gc?.[draft.graded.grader+' '+draft.graded.grade];delete draft._gc;
   if(isNew)cards.push(draft);else{const i=cards.findIndex(c=>c.uid===draft.uid);if(i>-1)cards[i]=draft}
   const c=isNew?cards[cards.length-1]:cards.find(x=>x.uid===draft.uid);
   close();persist();renderAll();toast(isNew?'Added':'Saved');
-  if(c.graded&&c.gradedPrice==null&&settings.pptKey){try{const g=await graded(c);c.gUpdated=Date.now();if(g!=null){c.gradedPrice=g;persist();renderAll()}else toast('No recent graded sales found — set a manual value',4000)}catch(e){toast('Graded lookup failed — set a manual value',4000)}}
+  if(c.graded&&c.gradedPrice==null&&!(looked&&looked.st!=='loading')){try{const g=await graded(c);c.gUpdated=Date.now();if(g!=null){c.gradedPrice=g;persist();renderAll()}else toast('No recent graded sales found — set a manual value',4000)}catch(e){toast('Graded lookup failed — set a manual value',4000)}}
 }
 function settingsView(){
   open(`<h3>Settings<button data-x aria-label="Close">×</button></h3>
-  <form id="sform2" class="f">
-    <p class="note" style="margin:0">Card info, images and raw prices come free from <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a>, no key needed.</p>
-    <label>Pokémon Price Tracker API key (graded values)<input id="k2" value="${esc(settings.pptKey)}" autocomplete="off"></label>
-    <p class="note">Get one at <a href="https://www.pokemonpricetracker.com/api-signup" target="_blank" rel="noopener">pokemonpricetracker.com</a>. Each graded lookup uses credits. Keys stay on this device only.</p>
-    <button class="btn">Save keys</button>
-  </form>
-  <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+  <p class="note" style="margin:0 0 14px">Card info, images and raw prices: TCGdex. Graded values: Pokémon Price Tracker (key built in).</p>
   <div class="f">
     <b>Backup &amp; move devices</b>
     <p class="note" style="margin:0">Your collection lives in this browser. Export to back it up or move it to your phone.</p>
     <div class="acts2"><button class="ghost" id="exp">Download backup</button><button class="ghost" id="cpy">Copy backup</button><label class="ghost" style="display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;padding:0 16px;min-height:44px;cursor:pointer;color:var(--ink)">Import file<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
     <textarea id="paste" placeholder="…or paste a backup here"></textarea>
     <button class="ghost" id="pasteGo">Import pasted backup</button>
+    <button class="ghost" id="sample">Load sample cards (11 test cards)</button>
   </div>`);
 }
 function backup(){return JSON.stringify({v:1,cards,hist},null,1)}
+// sample collection for testing: [TCGdex id, name, set, number, printing, price shown when added]
+const SAMPLE=[
+ ['sv03-027','Charmeleon','Obsidian Flames','027/197','reverse-holofoil',.34],
+ ['swsh10-156','Trekking Shoes','Astral Radiance','156/189','reverse-holofoil',.23],
+ ['swsh10-060','Ralts','Astral Radiance','060/189','normal',.19],
+ ['swsh10-151','Spicy Seasoned Curry','Astral Radiance','151/189','normal',.17],
+ ['sv01-121','Stonjourner','Scarlet & Violet','121/198','normal',.15],
+ ['sv03-025','Scovillain','Obsidian Flames','025/197','holofoil',.14],
+ ['sv01-052','Quaxly','Scarlet & Violet','052/198','normal',.14],
+ ['swsh12.5-131','Friends in Sinnoh','Crown Zenith','131/159','normal',.13],
+ ['swsh12.5-088','Lairon','Crown Zenith','088/159','normal',.11],
+ ['sv01-053','Quaxwell','Scarlet & Violet','053/198','normal',.11],
+ ['swsh10-158','Wait and See Turbo','Astral Radiance','158/189','normal',.1]];
+function loadSample(){
+  const have=new Set(cards.map(c=>c.id+'|'+c.variant)),t=Date.now();let n=0;
+  SAMPLE.forEach(([id,name,set,number,variant,price],i)=>{if(have.has(id+'|'+variant))return;
+    const ser=id.startsWith('sv')?'sv':'swsh',sid=id.slice(0,id.lastIndexOf('-')),lid=id.slice(id.lastIndexOf('-')+1),img=`https://assets.tcgdex.net/en/${ser}/${sid}/${lid}`;
+    cards.push({uid:uid(),id,name,set,number,img:img+'/low.webp',imgLarge:img+'/high.webp',variant,qty:1,graded:null,rawPrice:price,gradedPrice:null,manual:null,added:t-i,updated:t});n++});
+  persist();renderAll();return n;
+}
 function restore(txt){try{const j=JSON.parse(txt);if(!Array.isArray(j.cards))throw 0;cards=j.cards;hist=j.hist||{};persist();close();renderAll();toast('Imported '+cards.length+' cards')}catch(e){toast('That file isn’t a Card Vault backup')}}
 
 /* ---------- Live camera ---------- */
@@ -831,26 +874,29 @@ $('modal').addEventListener('click',e=>{
   const r=e.target.closest('.res [data-i]');
   if(r){pickCard(results[+r.dataset.i]);return}
   const sg=e.target.closest('.seg [data-g]');
-  if(sg){document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b===sg));$('gwrap').style.display=sg.dataset.g==='1'?'':'none';return}
+  if(sg){document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b===sg));$('gwrap').style.display=sg.dataset.g==='1'?'':'none';renderPbox();lookupGraded();return}
   if(e.target.id==='del'){const i=cards.findIndex(c=>c.uid===draft.uid);if(e.target.dataset.sure){cards.splice(i,1);close();persist();renderAll();toast('Deleted')}else{e.target.dataset.sure=1;e.target.textContent='Tap again to delete'}return}
   if(e.target.id==='exp'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backup()],{type:'application/json'}));a.download='card-vault-backup-'+today()+'.json';a.click();return}
   if(e.target.id==='cpy'){navigator.clipboard.writeText(backup()).then(()=>toast('Backup copied')).catch(()=>toast('Copy blocked — use Download'));return}
   if(e.target.id==='pasteGo'){restore($('paste').value);return}
+  if(e.target.id==='sample'){const n=loadSample();close();toast(n?`Added ${n} sample card${n>1?'s':''} — refreshing prices…`:'Sample cards are already in your collection');if(n)refresh(true);return}
   if(e.target.id==='dbgcopy'){navigator.clipboard.writeText(dbgText()).then(()=>toast('Scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
 });
 $('modal').addEventListener('submit',e=>{
   e.preventDefault();
   if(e.target.id==='sform')doSearch();
   else if(e.target.id==='cform')saveDraft();
-  else if(e.target.id==='sform2'){settings={pptKey:$('k2').value.trim()};save(K.set,settings);close();toast('Keys saved')}
 });
 $('modal').addEventListener('change',e=>{
   if(e.target.id==='imp'&&e.target.files[0]){e.target.files[0].text().then(restore)}
-  if(e.target.id==='fv'&&draft?._prices){const v=draft._prices[e.target.value];draft.rawPrice=v?(v.market??v.mid??v.low??null):null}
+  if(e.target.id==='fv'&&draft)renderPbox();
+  if((e.target.id==='fgr'||e.target.id==='fgd')&&draft){renderPbox();lookupGraded()}
 });
+$('modal').addEventListener('input',e=>{if((e.target.id==='fq'||e.target.id==='fm')&&draft)renderPbox()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(stream||$('camv').classList.contains('open'))stopCam();else close()}});
 const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
+if(!cards.length&&!load('cv.seeded',false)){save('cv.seeded',true);loadSample()}
 renderAll();
 const last=load(K.last,0);if(cards.length&&Date.now()-last>6*3600e3)refresh(true);
 }
