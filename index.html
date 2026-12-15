@@ -383,6 +383,7 @@ function snapLine(text,dict){
   return best;
 }
 function parseNum(t){
+  t=t.replace(/\bn[o0]\.?\s*\d{1,4}/gi,' '); // Pokédex 'NO. 281' is not the card number
   t=t.replace(/[Oo]/g,'0').replace(/[Il|\\]/g,'/').replace(/\s*\/\s*/g,'/');
   for(const x of t.matchAll(/(\d{1,3})\/(\d{2,3})/g)){const n=+x[1],tot=+x[2];if(n>0&&tot>=10&&n<=tot+150)return {n:String(n),tot:String(tot)}}
   return null;
@@ -406,13 +407,16 @@ function detectQuad(cv,src,maxSide){
   }finally{[m,g,e,e2,hsv,rgb,ch,L,inv,dm].forEach(x=>x.delete())}
   if(segs.length<4)return null;
   const hist=new Float32Array(90);for(const s of segs)hist[Math.floor(s[5]*180/Math.PI)%90]+=s[4];
-  let th=0,bestH=-1;for(let i=0;i<90;i++){let v=0;for(let k=-3;k<=3;k++)v+=hist[(i+k+90)%90];if(v>bestH){bestH=v;th=i}}th=th*Math.PI/180;
-  const groups=[[],[]];
-  for(const[x1,y1,x2,y2,ln,a]of segs)[th,th+Math.PI/2].forEach((base,gi)=>{const d=Math.abs((((a-base)+Math.PI/2)%Math.PI+Math.PI)%Math.PI-Math.PI/2);
-    if(d<12*Math.PI/180){const nx=-Math.sin(base),ny=Math.cos(base);groups[gi].push([(x1+x2)/2*nx+(y1+y2)/2*ny,ln])}});
+  // candidate card angles: the strongest line direction, the next strongest, and plain upright (art lines can fool the first)
+  const sm7=i=>{let v=0;for(let k=-3;k<=3;k++)v+=hist[(i+k+90)%90];return v},peaks=[];
+  for(let i=0;i<90;i++){const v=sm7(i);if(v>=sm7((i+89)%90)&&v>sm7((i+1)%90))peaks.push([i,v])}
+  peaks.sort((p,q)=>q[1]-p[1]);const ths=[];for(const [i] of [...peaks.slice(0,2),[0,0]])if(!ths.some(t=>Math.min(Math.abs(t-i),90-Math.abs(t-i))<4))ths.push(i);
+  let th=0,A=[],B=[];
+  const groupFor=t=>{const groups=[[],[]];
+  for(const[x1,y1,x2,y2,ln,a]of segs)[t,t+Math.PI/2].forEach((base,gi)=>{const d=Math.abs((((a-base)+Math.PI/2)%Math.PI+Math.PI)%Math.PI-Math.PI/2);
+    if(d<12*Math.PI/180){const nx=-Math.sin(base),ny=Math.cos(base);groups[gi].push([(x1+x2)/2*nx+(y1+y2)/2*ny,ln])}});return groups};
   const clus=gr=>{gr.sort((p,q)=>p[0]-q[0]);const out=[];for(const[off,ln]of gr){const o=out[out.length-1];if(o&&off-o[0]<md*.02)out[out.length-1]=[(o[0]*o[1]+off*ln)/(o[1]+ln),o[1]+ln];else out.push([off,ln])}
     return out.sort((p,q)=>q[1]-p[1]).slice(0,12).map(o=>o[0])};
-  const A=clus(groups[0]),B=clus(groups[1]);if(A.length<2||B.length<2)return null;
   const ln=(base,off)=>[-Math.sin(base),Math.cos(base),off];
   const inter=(l1,l2)=>{const det=l1[0]*l2[1]-l2[0]*l1[1];return Math.abs(det)<1e-6?null:{x:(l1[2]*l2[1]-l2[2]*l1[1])/det,y:(l1[0]*l2[2]-l2[0]*l1[2])/det}};
   const quadOf=o=>{const a0=ln(th,o[0]),a1=ln(th,o[1]),b0=ln(th+Math.PI/2,o[2]),b1=ln(th+Math.PI/2,o[3]);return [inter(a0,b0),inter(a0,b1),inter(a1,b1),inter(a1,b0)]};
@@ -429,6 +433,7 @@ function detectQuad(cv,src,maxSide){
     const con=outs.filter(([a,b])=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])>30).length/(outs.length||1);
     return same*same*Math.min(1,con/.6)};
   let best=null;
+  for(const deg of ths){th=deg*Math.PI/180;const g=groupFor(th);A=clus(g[0]);B=clus(g[1]);if(A.length<2||B.length<2)continue;
   for(let i=0;i<A.length;i++)for(let j=i+1;j<A.length;j++){const a0=Math.min(A[i],A[j]),a1=Math.max(A[i],A[j]),da=a1-a0;if(da<md*.15)continue;
     for(let k=0;k<B.length;k++)for(let l=k+1;l<B.length;l++){const b0=Math.min(B[k],B[l]),b1=Math.max(B[k],B[l]),db=b1-b0;if(db<md*.15)continue;
       const r=Math.min(da,db)/Math.max(da,db);if(r<.64||r>.8)continue;
@@ -438,8 +443,9 @@ function detectQuad(cv,src,maxSide){
       // cards are shot upright: a sideways outline is usually half a card (art box to bottom edge)
       const xs=P.map(p=>p.x),ys=P.map(p=>p.y),upright=(Math.max(...ys)-Math.min(...ys))>=(Math.max(...xs)-Math.min(...xs))*.95;
       const bq=border(P);if(bq<.15)continue;
-      const score=area*cov**3*(.5+mins)*(upright?1:.3)*bq;if(!best||score>best.score)best={score,o:[a0,a1,b0,b1],cov,area,bq}}}
+      const score=area*cov**3*(.5+mins)*(upright?1:.3)*bq;if(!best||score>best.score)best={score,o:[a0,a1,b0,b1],cov,area,bq,th,A,B}}}}
   if(!best)return null;
+  th=best.th;A=best.A;B=best.B;
   // grow outward: a strong inner frame often sits just inside the card's real edge
   let o=best.o.slice();const sideIdx=[[0,1],[1,2],[2,3],[3,0]],which={0:0,3:1,1:2,2:3}; // o idx -> quad side (a0:P0-P1, b1:P1-P2, a1:P2-P3, b0:P3-P0)
   const sideCov=(oo,idx)=>{const P=quadOf(oo),[s1,s2]=sideIdx[which[idx]];return side(P[s1],P[s2])};
@@ -464,9 +470,32 @@ function detectQuad(cv,src,maxSide){
       const sc2=side(P[i],P[(i+1)%4])+Math.max(0,off)/md;if(sc2>bestS+.02){bestS=sc2;bestL=L2}}
     lines[i]=bestL}
   const R=corners(lines);
-  if(R.every(p=>p&&p.x>-w*.05&&p.x<w*1.05&&p.y>-h*.05&&p.y<h*1.05))Q=R;
+  // keep the refined shape only if it's still card-like: opposite sides nearly parallel, sane aspect, similar size
+  const ang=(a,b)=>Math.atan2(b.y-a.y,b.x-a.x),dA=(x,y)=>{let d=Math.abs(x-y)%Math.PI;return Math.min(d,Math.PI-d)};
+  const sane=P=>{if(!P.every(p=>p&&p.x>-w*.05&&p.x<w*1.05&&p.y>-h*.05&&p.y<h*1.05))return false;
+    for(let i=0;i<4;i++)if(dA(ang(P[i],P[(i+1)%4]),ang(Q[i],Q[(i+1)%4]))>.13)return false; // no side swings more than ~7°
+    const o=orderQuad(P),d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),as=((d(o[0],o[1])+d(o[3],o[2]))/2)/((d(o[0],o[3])+d(o[1],o[2]))/2);
+    const ra=polyArea(P)/polyArea(Q);return as>.6&&as<.82&&ra>.85&&ra<1.6};
+  if(sane(R))Q=R;
   const ar=Math.abs(Q.reduce((t,p,i)=>{const q=Q[(i+1)%4];return t+p.x*q.y-q.x*p.y},0))/2/(w*h);
   return {quad:Q.map(p=>({x:p.x/sc,y:p.y/sc})),cov:best.cov,area:ar,bq:best.bq};
+}
+function polyArea(q){return Math.abs(q.reduce((t,p,i)=>{const n=q[(i+1)%4];return t+p.x*n.y-n.x*p.y},0))/2}
+function detectCard(cv,src,maxSide){ // outline, then look inside it for a card in a case / top-loader / sleeve
+  let r=detectQuad(cv,src,maxSide);if(!r)return null;
+  for(let it=0;it<2;it++){
+    const xs=r.quad.map(p=>p.x),ys=r.quad.map(p=>p.y),x0=Math.max(0,Math.min(...xs)),y0=Math.max(0,Math.min(...ys)),
+      x1=Math.min(src.width,Math.max(...xs)),y1=Math.min(src.height,Math.max(...ys)),w=x1-x0,h=y1-y0;if(w<40||h<40)break;
+    const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);c.getContext('2d').drawImage(src,x0,y0,w,h,0,0,c.width,c.height);
+    let r2=null;try{r2=detectQuad(cv,c,maxSide)}catch(e){}
+    if(!r2)break;const q2=r2.quad.map(p=>({x:p.x+x0,y:p.y+y0})),ratio=polyArea(q2)/polyArea(r.quad);
+    const o=orderQuad(q2),dd=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),asp=((dd(o[0],o[1])+dd(o[3],o[2]))/2)/((dd(o[0],o[3])+dd(o[1],o[2]))/2);
+    const qx=q2.map(p=>p.x),qy=q2.map(p=>p.y),upright=(Math.max(...qy)-Math.min(...qy))>(Math.max(...qx)-Math.min(...qx))*1.15;
+    const ox=r.quad.map(p=>p.x),oy=r.quad.map(p=>p.y),ow=Math.max(...ox)-Math.min(...ox),oh=Math.max(...oy)-Math.min(...oy),
+      centred=Math.abs((Math.max(...qx)+Math.min(...qx))/2-(Math.max(...ox)+Math.min(...ox))/2)<ow*.1&&Math.abs((Math.max(...qy)+Math.min(...qy))/2-(Math.max(...oy)+Math.min(...oy))/2)<oh*.2;
+    if(ratio<.4||ratio>.8||(r2.bq||0)<.2||asp<.66||asp>.745||!upright||!centred)break; // a card sits roughly centred in its case // must still be an upright card shape (63×88 ≈ .716), not the art box
+    r={...r2,quad:q2,area:r.area*ratio,nested:(r.nested||0)+1}}
+  return r;
 }
 function orderQuad(q){ // tl,tr,br,bl with the card upright (portrait)
   const s=q.slice().sort((a,b)=>(a.x+a.y)-(b.x+b.y)),tl=s[0],br=s[3],rest=[s[1],s[2]].sort((a,b)=>(a.y-a.x)-(b.y-b.x)),tr=rest[0],bl=rest[1];
@@ -487,17 +516,28 @@ async function flatten(src,fallback,hint){
   frame.width=Math.round(f.w*fk);frame.height=Math.round(f.h*fk);frame.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,frame.width,frame.height);
   const plain=why=>{out.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,CW,CH);return {canvas:out,frame,found:false,why}};
   let cv;try{cv=(await loadCV()).cv}catch(e){return plain('edge finder failed to load')}
-  let r=null;try{r=detectQuad(cv,src,900)}catch(e){}
+  let r=null;try{r=detectCard(cv,src,900)}catch(e){}
   const qa=q=>Math.abs(q.reduce((t,p,i)=>{const n=q[(i+1)%4];return t+p.x*n.y-n.x*p.y},0))/2;
   const tries=[];
-  if(r)tries.push([r.quad,`card found (${Math.round(r.area*100)}% of area, edges ${Math.round(r.cov*100)}% visible, border ${Math.round((r.bq||0)*100)}%)`]);
+  if(r)tries.push([r.quad,`${r.nested?'card found inside a case/sleeve':'card found'} (${Math.round(r.area*100)}% of area, edges ${Math.round(r.cov*100)}% visible, border ${Math.round((r.bq||0)*100)}%)`]);
   if(hint)tries.push([hint,'used the outline locked in the live camera']);
   // when the still photo and the live outline disagree, trust whichever looks more like a card
-  if(r&&hint&&(qa(r.quad)<qa(hint)*.75||quadDist(r.quad,hint)>Math.sqrt(qa(hint))*.12)&&(r.bq||0)<.3)tries.reverse();
+  if(r&&hint&&!r.nested&&(qa(r.quad)<qa(hint)*.75||quadDist(r.quad,hint)>Math.sqrt(qa(hint))*.12)&&(r.bq||0)<.3)tries.reverse();
   const bad=[];
-  for(const [q,why] of tries){warp(cv,src,q,out);const dk=darkShare(out);if(dk<.55)return {canvas:out,frame,found:true,why:why+(bad.length?` (after skipping: ${bad.join('; ')})`:'')};bad.push(`${why.split(' (')[0]} looked ${Math.round(dk*100)}% dark`)}
+  for(const [q,why] of tries){warp(cv,src,q,out);const dk=darkShare(out);
+    if(dk<.55){let why2=why;
+      if(!(r&&r.nested)){ // the outline may be a case: look for a card inside the flattened area
+        let r2=null;try{r2=detectCard(cv,out,700)}catch(e){}
+        if(r2){const ra=polyArea(r2.quad)/(CW*CH),xs=r2.quad.map(p=>p.x),cx=(Math.max(...xs)+Math.min(...xs))/2;
+          if(ra>.4&&ra<.8&&Math.abs(cx-CW/2)<CW*.1&&(r2.bq||0)>=.2){const o2=document.createElement('canvas');o2.width=CW;o2.height=CH;warp(cv,out,r2.quad,o2);
+            if(darkShare(o2)<.55){out.getContext('2d').drawImage(o2,0,0);why2+=' → card found inside it'}}}}
+      return {canvas:out,frame,found:true,why:why2+(bad.length?` (after skipping: ${bad.join('; ')})`:'')}}
+    bad.push(`${why.split(' (')[0]} looked ${Math.round(dk*100)}% dark`)}
   return plain(bad.length?'outline looked wrong ('+bad.join('; ')+')':'card edges not found');
 }
+function unslant(c,k=.22){ // card numbers are italic: shear them upright so the reader copes
+  const o=document.createElement('canvas');o.width=Math.round(c.width+k*c.height);o.height=c.height;const g=o.getContext('2d');
+  g.fillStyle='#fff';g.fillRect(0,0,o.width,o.height);g.setTransform(1,0,k,1,0,0);g.drawImage(c,0,0);return o}
 function region(c,x0,y0,x1,y1,scale,invert,bin=true){
   const sw=(x1-x0)*c.width,sh=(y1-y0)*c.height,o=document.createElement('canvas');o.width=Math.round(sw*scale);o.height=Math.round(sh*scale);
   const g=o.getContext('2d',{willReadFrequently:true});g.filter='grayscale(1)';g.imageSmoothingQuality='high';
@@ -528,6 +568,59 @@ function sharpness(c,x=0,y=0,w=c.width,h=c.height){ // variance of the Laplacian
   let s1=0,s2=0,n=0;for(let yy=1;yy<H-1;yy++)for(let xx=1;xx<W-1;xx++){const i=yy*W+xx,v=4*L[i]-L[i-1]-L[i+1]-L[i-W]-L[i+W];s1+=v;s2+=v*v;n++}
   const m=s1/n;return Math.round(s2/n-m*m);
 }
+// ---- text-guided zoom: find words we recognise, then zoom in right next to them ----
+function wordsOf(d){if(d.words&&d.words.length)return d.words.map(x=>({t:x.text,b:x.bbox}));const out=[];
+  for(const bl of d.blocks||[])for(const pa of bl.paragraphs||[])for(const li of pa.lines||[])for(const x of li.words||[])out.push({t:x.text,b:x.bbox});return out}
+function ocrW(w,canvas,mode,label){const job=ocrQ.then(async()=>{await w.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:''});const d=(await w.recognize(canvas)).data;
+    if(dbg)dbg.items.push({label:label+dbgTag,img:thumb(canvas),text:(d.text||'').trim()||'(nothing)'});return {text:d.text||'',words:wordsOf(d)}});ocrQ=job.catch(()=>{});return job}
+async function readAnchors(c,w,dict,need,tag){
+  const W=c.width,H=c.height,out={num:null,name:null,numText:''},clampZ=(x0,y0,x1,y1)=>[Math.max(0,x0)/W,Math.max(0,y0)/H,Math.min(W,x1)/W,Math.min(H,y1)/H];
+  const crop=(src,x0,y0,x1,y1)=>{x0=Math.max(0,x0);y0=Math.max(0,y0);x1=Math.min(src.width,x1);y1=Math.min(src.height,y1);const o=document.createElement('canvas');
+    o.width=Math.max(8,Math.round(x1-x0));o.height=Math.max(8,Math.round(y1-y0));o.getContext('2d').drawImage(src,x0,y0,x1-x0,y1-y0,0,0,o.width,o.height);return o};
+  const zoomRead=async(z,h,label,digits)=>{const [a,b,cc,d]=clampZ(...z);if(cc-a<.02||d-b<.005)return '';const base=Math.max(.5,Math.min(4,40/Math.max(6,h)));let t='';
+    if(digits){
+      // 1) find where the digits are, then read a tight crop around just them (logos and stars confuse the reader)
+      const zc=region(c,a,b,cc,d,base,false,false),{words}=await ocrW(w,zc,'11',`Zoom: ${label} (find digits)`);
+      const dws=words.filter(x=>((x.t||'').match(/\d/g)||[]).length>=2).slice(0,3);
+      for(const dw of dws){const bb=dw.b,hh=Math.max(10,bb.y1-bb.y0);
+        const tc=crop(zc,bb.x0-hh*2.2,bb.y0-hh*.45,bb.x1+hh*2.5,bb.y1+hh*.45);
+        for(const mode of ['7','8']){const x=await ocr(w,tc,mode,'',`Zoom: ${label} tight on "${dw.t}"`);if(parseNum(x))return x+' '+t;t+=' '+x}}
+      // 2) slide a number-sized window across the zone; on a hit, nudge left/right and keep the fullest reading
+      const hz=zc.height/3.2,win=hz*6.5,step=hz*1.6,best=[];
+      for(let x0=0;x0<zc.width-hz*2;x0+=step){const tc=crop(zc,x0,0,x0+win,zc.height);const x=await ocr(w,tc,'7','',`Zoom: ${label} window ${Math.round(x0/step)+1}`,true);t+=' '+x;
+        if(parseNum(x)){
+          for(const dx of [-1.6,-.8,0,.8]){const tc2=crop(zc,x0+dx*hz,0,x0+dx*hz+win+hz,zc.height);const y=dx?await ocr(w,tc2,'7','',`Zoom: ${label} nudge`,true):x;const pn=parseNum(y);if(pn)best.push({y,pn,tc:tc2})}
+          best.sort((p,q)=>q.pn.n.length-p.pn.n.length);const top=best[0];
+          if(dbg)dbg.items.push({label:`Zoom: ${label} window hit`+dbgTag,img:thumb(top.tc),text:top.y.trim()});return top.y+' '+t}}
+    }
+    const passes=digits?[[1,'7','0123456789/',false]]:[[1,'7','',false],[.6,'7','',false],[.6,'6','',false],[1,'7','',true]];
+    for(const [k,mode,wl,bin] of passes){
+      const x=await ocr(w,region(c,a,b,cc,d,base*k,false,bin),mode,wl,`Zoom: ${label}${k!==1?' ×'+k:''}${wl?' digits':''}${bin?' clean':''}`);t+=' '+x;
+      if(digits?parseNum(x):snapName(x,dict)?.sim>=.8)break}
+    return t};
+  if(need.num){
+    const y0=.68,sc=Math.min(1.4,1500/W),band=region(c,0,y0,1,1,sc,false,false);
+    const {text,words}=await ocrW(w,band,'11',`Find number anchors${tag}`);out.numText+=' '+text;out.num=parseNum(text);
+    const zones=[];
+    for(const x of words){const b={x0:x.b.x0/sc,x1:x.b.x1/sc,y0:x.b.y0/sc+y0*H,y1:x.b.y1/sc+y0*H},h=b.y1-b.y0,t=x.t||'';if(h<3)continue;
+      if(/\d/.test(t)&&(/\//.test(t)||/\d{3}/.test(t)))zones.push([[b.x0-h*1.5,b.y0-h*.7,b.x1+h*5,b.y1+h*.7],h,`number-like "${t}"`,0]);
+      if(/i?l+u?s\.?$|^ill|llus/i.test(t))zones.push([[b.x0-h*2.5,b.y1-h*.2,b.x0+h*16,b.y1+h*3],h,'below "Illus."',1]);
+      if(/©|20\d\d|pok[eé]mon\/|nintendo/i.test(t))zones.push([[b.x0-h*12,b.y0-h*2.6,b.x1+h*2,b.y0+h*.2],h,`above "${t}"`,2])}
+    zones.sort((p,q)=>p[3]-q[3]);
+    for(const [z,h,label] of zones.slice(0,4)){if(out.num)break;const t=await zoomRead(z,h,label,true);out.numText+=' '+t;out.num=parseNum(t)}
+  }
+  if(need.name){
+    const sc=Math.min(1.1,1300/W),band=region(c,0,0,1,.3,sc,false,false);
+    const {text,words}=await ocrW(w,band,'11',`Find name anchors${tag}`);let n=snapName(text,dict);if(n&&n.sim>=.8)out.name=n;
+    const zones=[];
+    for(const x of words){const b={x0:x.b.x0/sc,x1:x.b.x1/sc,y0:x.b.y0/sc,y1:x.b.y1/sc},h=b.y1-b.y0,t=x.t||'';if(h<3)continue;
+      if(/^evolv|volves/i.test(t))zones.push([[b.x0-h*1.5,b.y0-h*2.8,b.x0+h*22,b.y0+h*.1],h*1.9,'above "Evolves"']);
+      if(/^hp$/i.test(t.replace(/[^a-z]/gi,'')))zones.push([[W*.06,b.y0-h*1.6,b.x0-h*.3,b.y1+h*.9],h*1.8,'left of "HP"']);
+      if(/^(stage|basic)/i.test(t))zones.push([[b.x1+h*.2,b.y0-h*1.2,b.x1+h*16,b.y1+h*1.3],h*2.2,`right of "${t}"`])}
+    for(const [z,h,label] of zones.slice(0,3)){if(out.name)break;const t=await zoomRead(z,h,label,false);const m=snapName(t,dict);if(m&&m.sim>=.75)out.name=m}
+  }
+  return out;
+}
 async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
   let num=null,numText='',name=null,nameText='';
   if(need.num){st('Reading number…');
@@ -542,6 +635,9 @@ async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
       const t=await ocr(w,region(card,0,y0,.82,y1,.8,false,bin),mode,'',`Name ${Math.round(y0*100)}–${Math.round(y1*100)}%${bin?' clean':''}`,opt.quiet);nameText+=' '+t;
       const n=snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break outer2}
     if((!name||name.sim<.75)&&!opt.fast){st('Looking closer…');const t=await ocr(w,region(card,0,0,1,.5,.6,false,false),'3','','Top half (fallback)');const n2=snapName(t,dict);if(n2&&(!name||n2.sim>name.sim))name=n2;nameText+=' '+t.slice(0,60)}}
+  if(!opt.fast&&((need.num&&!num)||(need.name&&(!name||name.sim<.7)))){st('Zooming in on what it can see…');
+    const a=await readAnchors(card,w,dict,{num:need.num&&!num,name:need.name&&(!name||name.sim<.7)},'');
+    num=num||a.num;if(a.name&&(!name||a.name.sim>name.sim))name=a.name;numText+=' '+a.numText}
   return {num,numText,name:name&&name.sim>=.7?name:null,raw:(nameText+' |'+numText).replace(/\s+/g,' ').trim()};
 }
 async function readLoose(c,w,dict){ // read the framed area as-is, the way a person would
@@ -555,7 +651,10 @@ function dbgHTML(){if(!dbg)return '';return `<details class="dbg"><summary>What 
   ${dbg.items.map(x=>`<div class="dbgi"><b>${esc(x.label)}</b>${x.img?`<img src="${x.img}" alt="">`:''}<pre>${esc(x.text)}</pre></div>`).join('')}</details>`}
 async function prepare(file,guide,hint){
   const bmp=await createImageBitmap(file);let src=document.createElement('canvas'),inner=null;
-  if(hint){const xs=hint.map(p=>p.x),ys=hint.map(p=>p.y);guide={x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)}}
+  if(hint){ // search the yellow frame AND the live outline together, so one bad live outline can't hide the card
+    const xs=hint.map(p=>p.x),ys=hint.map(p=>p.y);let x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys);
+    if(guide){x0=Math.min(x0,guide.x);y0=Math.min(y0,guide.y);x1=Math.max(x1,guide.x+guide.w);y1=Math.max(y1,guide.y+guide.h)}
+    guide={x:x0,y:y0,w:x1-x0,h:y1-y0}}
   if(guide){ // crop to the frame / locked outline plus a margin for edge finding
     const pad=.15,x=Math.max(0,guide.x-guide.w*pad),y=Math.max(0,guide.y-guide.h*pad),x2=Math.min(1,guide.x+guide.w*(1+pad)),y2=Math.min(1,guide.y+guide.h*(1+pad));
     src.width=Math.round((x2-x)*bmp.width);src.height=Math.round((y2-y)*bmp.height);src.getContext('2d').drawImage(bmp,x*bmp.width,y*bmp.height,src.width,src.height,0,0,src.width,src.height);
@@ -590,7 +689,9 @@ async function scan(file,guide,info,hint,extras){
       let r1=sh.f&&sh.f.res;
       if(!r1){st(`Reading ${sh.label}…`);dbgTag=sh.label==='your photo'?'':' · '+sh.label;r1=await readCard(sh.P.canvas,w,dict,st)}
       if((!r1.num||!r1.name)&&sh.P.frame&&!sh.loose){st(`Reading ${sh.label} as-is…`);sh.loose=1;const r2=await readLoose(sh.P.frame,w,dict);
-        r1={...r1,num:r1.num||r2.num,name:r1.name||r2.name,numText:(r1.numText||'')+' '+r2.numText}}
+        r1={...r1,num:r1.num||r2.num,name:r1.name||r2.name,numText:(r1.numText||'')+' '+r2.numText};
+        if(!r1.num||!r1.name){st(`Zooming in on ${sh.label} as-is…`);const r3=await readAnchors(sh.P.frame,w,dict,{num:!r1.num,name:!r1.name},' (as-is)');
+          r1={...r1,num:r1.num||r3.num,name:r1.name||r3.name,numText:r1.numText+' '+r3.numText}}}
       dbgTag='';ev.push({...sh,r:r1,wt:(sh.label==='your photo'?1.2:1)*(.5+rel)});numText+=' '+(r1.numText||'');
       dbg.notes.push(`${sh.label[0].toUpperCase()+sh.label.slice(1)} (sharpness ${sh.sharp}${sh.f&&sh.f.res?', read live':''}): name ${r1.name?r1.name.name:'–'} · number ${r1.num?r1.num.n+'/'+r1.num.tot:'–'}`);
       // stop once two shots agree on the number and the name is settled
@@ -736,7 +837,7 @@ function settingsView(){
     <div class="acts2"><button class="ghost" id="exp">Download backup</button><button class="ghost" id="cpy">Copy backup</button><label class="ghost" style="display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;padding:0 16px;min-height:44px;cursor:pointer;color:var(--ink)">Import file<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
     <textarea id="paste" placeholder="…or paste a backup here"></textarea>
     <button class="ghost" id="pasteGo">Import pasted backup</button>
-    <button class="ghost" id="sample">Load sample cards (11 test cards)</button>
+    <button class="ghost" id="sample">Load sample cards (12 test cards)</button>
   </div>`);
 }
 function backup(){return JSON.stringify({v:1,cards,hist},null,1)}
@@ -752,7 +853,8 @@ const SAMPLE=[
  ['swsh12.5-131','Friends in Sinnoh','Crown Zenith','131/159','normal',.13],
  ['swsh12.5-088','Lairon','Crown Zenith','088/159','normal',.11],
  ['sv01-053','Quaxwell','Scarlet & Violet','053/198','normal',.11],
- ['swsh10-158','Wait and See Turbo','Astral Radiance','158/189','normal',.1]];
+ ['swsh10-158','Wait and See Turbo','Astral Radiance','158/189','normal',.1],
+ ['sv03-215','Charizard ex','Obsidian Flames','215/197','holofoil',17.46]];
 function loadSample(){
   const have=new Set(cards.map(c=>c.id+'|'+c.variant)),t=Date.now();let n=0;
   SAMPLE.forEach(([id,name,set,number,variant,price],i)=>{if(have.has(id+'|'+variant))return;
@@ -802,11 +904,11 @@ async function liveLoop(){
     if(!stream||!$('camv').classList.contains('open'))return;
     if(v.videoWidth&&!shooting){
       const {vr,s,ox,oy}=vidMap(),gr=document.querySelector('.guide').getBoundingClientRect();
-      const gx=(gr.left-vr.left-ox)/s,gy=(gr.top-vr.top-oy)/s,gw=gr.width/s,gh=gr.height/s,pad=.1;
+      const gx=(gr.left-vr.left-ox)/s,gy=(gr.top-vr.top-oy)/s,gw=gr.width/s,gh=gr.height/s,pad=.25;
       const cx=Math.max(0,gx-gw*pad),cy=Math.max(0,gy-gh*pad),cw=Math.min(v.videoWidth,gx+gw*(1+pad))-cx,ch=Math.min(v.videoHeight,gy+gh*(1+pad))-cy;
       const k=Math.min(1,480/Math.max(cw,ch));sm.width=Math.round(cw*k);sm.height=Math.round(ch*k);sm.getContext('2d').drawImage(v,cx,cy,cw,ch,0,0,sm.width,sm.height);
-      let r=null;try{r=detectQuad(cv,sm,480)}catch(e){}
-      const q=r&&r.area>.15?r.quad.map(p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight})):null;
+      let r=null;try{r=detectQuad(cv,sm,480)}catch(e){} // live preview: plain outline (case check runs on the full-res photo)
+      const q=r&&r.area>.1?r.quad.map(p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight})):null;
       liveHist.push(q);if(liveHist.length>3)liveHist.shift();
       const steady=q&&liveHist.length===3&&liveHist.every(h=>h&&quadDist(h,q)<.035);
       if(q)lockQ={q,t:Date.now()};stableN=steady?stableN+1:0;
