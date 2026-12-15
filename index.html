@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.1</small>
+        <small class="ver" id="ver">v0.0.3</small>
       </div>
     </div>
     <div class="total">
@@ -191,7 +191,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.1'; // bump on every change
+const VERSION='v0.0.3'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -313,15 +313,25 @@ async function pokeinvest(c){ // PokeInvest card: ungraded + every grade with sa
 function piGrade(d,g){if(!d||!Array.isArray(d.graded))return null;const want=String(g.grade);
   const e=d.graded.find(x=>String(x.grader).toUpperCase()===g.grader&&(String(x.grade)===want||String(x.grade).replace(/[^\d.]/g,'')===want));
   return e&&e.median_usd!=null?+e.median_usd:null}
-async function gradedPrice(c){ // PokeInvest first, then Pokémon Price Tracker
-  let err=null;
-  try{const d=await pokeinvest(c),p=piGrade(d,c.graded);if(p!=null)return {p,src:'pi'}}catch(e){err=e}
-  try{const p=await graded(c);if(p!=null)return {p,src:'ppt'}}catch(e){if(err)throw err;throw e}
-  return null;
+// a service that hit its daily limit is skipped until tomorrow (UTC), so the other one is used instead
+const LIM={pi:'PokeInvest',ppt:'Price Tracker'};
+const todayUTC=()=>new Date().toISOString().slice(0,10);
+const limited=k=>load('cv.lim.'+k,'')===todayUTC();
+const markLimited=k=>save('cv.lim.'+k,todayUTC());
+const codeOf=e=>+(String(e&&e.message||'').match(/\d{3}/)||[0])[0];
+async function gradedPrice(c){ // PokeInvest first, then Pokémon Price Tracker; returns {p,src} or null with a reason in .why
+  const notes=[],gl=c.graded.grader+' '+c.graded.grade;
+  if(limited('pi'))notes.push('PokeInvest: daily limit reached');
+  else try{const d=await pokeinvest(c),p=piGrade(d,c.graded);if(p!=null)return {p,src:'pi'};notes.push(d?`PokeInvest: no ${gl} sales`:'PokeInvest: card not found')}
+    catch(e){const k=codeOf(e);if(k===429){markLimited('pi');notes.push('PokeInvest: daily limit reached')}else notes.push(k?`PokeInvest: error ${k}`:'PokeInvest: unreachable')}
+  if(limited('ppt'))notes.push('Price Tracker: daily limit reached');
+  else try{const p=await graded(c);if(p!=null)return {p,src:'ppt'};notes.push(`Price Tracker: no ${gl} sales`)}
+    catch(e){const k=codeOf(e);if(k===429){markLimited('ppt');notes.push('Price Tracker: daily limit reached')}else if(k===401||k===403)notes.push('Price Tracker: needs paid plan');else notes.push(k?`Price Tracker: error ${k}`:'Price Tracker: unreachable')}
+  return {p:null,why:notes.join(' · ')};
 }
 async function rawFallback(c){ // when TCGdex has no price: Pokémon Price Tracker, then PokeInvest's ungraded median
-  try{const b=await pptCard(c,false),m=b&&(b.prices?.market??b.prices?.low);if(m!=null)return {p:+m,src:'ppt'}}catch(e){}
-  try{const d=await pokeinvest(c),m=d?.ungraded?.median_usd;if(m!=null)return {p:+m,src:'pi'}}catch(e){}
+  if(!limited('ppt'))try{const b=await pptCard(c,false),m=b&&(b.prices?.market??b.prices?.low);if(m!=null)return {p:+m,src:'ppt'}}catch(e){if(codeOf(e)===429)markLimited('ppt')}
+  if(!limited('pi'))try{const d=await pokeinvest(c),m=d?.ungraded?.median_usd;if(m!=null)return {p:+m,src:'pi'}}catch(e){if(codeOf(e)===429)markLimited('pi')}
   return null;
 }
 
@@ -338,7 +348,7 @@ async function refresh(silent){
       const prev=unit(c);
       if(got[c.id]){const pr=pricesOf(got[c.id]);c._prices=pr;const p=rawFrom(pr,c.variant);if(p!=null)c.rawPrice=p;c.tcgId=c.tcgId||tcgIdOf(got[c.id],c.variant)}
       if(c.rawPrice==null||(!got[c.id]&&c.rawSrc)){const rf=await rawFallback(c);if(rf){c.rawPrice=rf.p;c.rawSrc=rf.src}}
-      if(c.graded&&(c.gradedPrice==null||!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await gradedPrice(c);c.gUpdated=Date.now();if(g){c.gradedPrice=g.p;c.gSrc=g.src}else gerr=gerr||'Some graded cards had no recent sales'}catch(e){const m=String(e.message);gerr=/429/.test(m)?'Daily graded lookup limit reached':/Price|PokeInvest/.test(m)?m:'Graded lookup blocked (network)'}}
+      if(c.graded&&(c.gradedPrice==null||!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await gradedPrice(c);c.gUpdated=Date.now();if(g.p!=null){c.gradedPrice=g.p;c.gSrc=g.src}else gerr=gerr||g.why}catch(e){gerr='Graded lookup failed'}}
       const now=unit(c);if(prev!=null&&now!=null&&prev!==now)c.prevUnit=prev;
       c.updated=Date.now();
     }
@@ -410,8 +420,18 @@ function snapLine(text,dict){
     if(d<=tol){const sim=1-d/L,sc=sim+L/100;if(!best||sc>best.sc)best={name,k,sim,sc}}}
   return best;
 }
+const NUM_PRE=['TG','GG','SV','RC','SH','H','SWSH','SM','XY','BW','DP','HGSS','SVP'];
+function sameNum(a,b){const f=x=>String(x).toUpperCase().replace(/([A-Z]*)0*(\d+)/,'$1$2');return f(a)===f(b)}
 function parseNum(t){
   t=t.replace(/\bn[o0]\.?\s*\d{1,4}/gi,' '); // Pokédex 'NO. 281' is not the card number
+  // prefixed numbers (gallery / shiny vault / promos): TG30/TG30, GG44/GG70, SV107/SV122, RC9/RC32
+  const fix=d=>d.replace(/[Oo]/g,'0').replace(/[Il|]/g,'1').replace(/[Ss]/g,'5');
+  for(const x of t.matchAll(/\b(TG|TC|T6|GG|G6|6G|SV|5V|RC|R C|H)\s?([0-9OIl]{1,3})\s*[\/|\\]\s*(?:TG|TC|T6|GG|G6|6G|SV|5V|RC|H)?\s?([0-9OIlS]{1,3})\b/gi)){
+    let pre=x[1].toUpperCase().replace(/\s/g,'').replace(/^(TC|T6)$/,'TG').replace(/^(G6|6G)$/,'GG').replace('5V','SV');
+    const n=+fix(x[2]),tot=+fix(x[3]);if(n>0&&tot>=5&&n<=tot+40)return {n:pre+n,tot:String(tot),pre}}
+  // outlined gallery numbers often come back mangled ('G3041G30' for TG30/TG30): two G-numbers close together
+  for(const x of t.matchAll(/([GC6]?)G\s?([0-9OIl]{1,2})\s?.{0,2}?[T7I1l]?[GC6]?G\s?([0-9OIl]{2})(?![0-9])/g)){
+    const n=+fix(x[2]),tot=+fix(x[3]);if(n>0&&tot>=10&&n<=tot){const pre=tot===70||x[1]?'GG':'TG';return {n:pre+n,tot:String(tot),pre}}}
   t=t.replace(/[Oo]/g,'0').replace(/[Il|\\]/g,'/').replace(/\s*\/\s*/g,'/');
   for(const x of t.matchAll(/(\d{1,3})\/(\d{2,3})/g)){const n=+x[1],tot=+x[2];if(n>0&&tot>=10&&n<=tot+150)return {n:String(n),tot:String(tot)}}
   return null;
@@ -609,7 +629,7 @@ async function readAnchors(c,w,dict,need,tag){
     if(digits){
       // 1) find where the digits are, then read a tight crop around just them (logos and stars confuse the reader)
       const zc=region(c,a,b,cc,d,base,false,false),{words}=await ocrW(w,zc,'11',`Zoom: ${label} (find digits)`);
-      const dws=words.filter(x=>((x.t||'').match(/\d/g)||[]).length>=2).slice(0,3);
+      const dws=words.filter(x=>((x.t||'').match(/\d/g)||[]).length>=2||/^(TG|GG|SV|RC)\d/i.test(x.t||'')).slice(0,3);
       for(const dw of dws){const bb=dw.b,hh=Math.max(10,bb.y1-bb.y0);
         const tc=crop(zc,bb.x0-hh*2.2,bb.y0-hh*.45,bb.x1+hh*2.5,bb.y1+hh*.45);
         for(const mode of ['7','8']){const x=await ocr(w,tc,mode,'',`Zoom: ${label} tight on "${dw.t}"`);if(parseNum(x))return x+' '+t;t+=' '+x}}
@@ -627,11 +647,12 @@ async function readAnchors(c,w,dict,need,tag){
       if(digits?parseNum(x):snapName(x,dict)?.sim>=.8)break}
     return t};
   if(need.num){
-    const y0=.68,sc=Math.min(1.4,1500/W),band=region(c,0,y0,1,1,sc,false,false);
-    const {text,words}=await ocrW(w,band,'11',`Find number anchors${tag}`);out.numText+=' '+text;out.num=parseNum(text);
-    const zones=[];
-    for(const x of words){const b={x0:x.b.x0/sc,x1:x.b.x1/sc,y0:x.b.y0/sc+y0*H,y1:x.b.y1/sc+y0*H},h=b.y1-b.y0,t=x.t||'';if(h<3)continue;
-      if(/\d/.test(t)&&(/\//.test(t)||/\d{3}/.test(t)))zones.push([[b.x0-h*1.5,b.y0-h*.7,b.x1+h*5,b.y1+h*.7],h,`number-like "${t}"`,0]);
+    const y0=.68,sc=Math.min(1.4,1500/W),zones=[],allWords=[];
+    for(const inv of [false,true]){ // dark full-art cards print light text on dark: try both
+      const band=region(c,0,y0,1,1,sc,inv,false),{text,words}=await ocrW(w,band,'11',`Find number anchors${inv?' (inverted)':''}${tag}`);
+      out.numText+=' '+text;out.num=out.num||parseNum(text);allWords.push(...words.map(x=>({...x,inv})));if(out.num)break}
+    for(const x of allWords){const b={x0:x.b.x0/sc,x1:x.b.x1/sc,y0:x.b.y0/sc+y0*H,y1:x.b.y1/sc+y0*H},h=b.y1-b.y0,t=x.t||'';if(h<3)continue;
+      if((/\d/.test(t)&&(/\//.test(t)||/\d{3}/.test(t)))||/^(TG|GG|SV|RC)\d/i.test(t))zones.push([[b.x0-h*1.5,b.y0-h*.7,b.x1+h*5,b.y1+h*.7],h,`number-like "${t}"`,0]);
       if(/i?l+u?s\.?$|^ill|llus/i.test(t))zones.push([[b.x0-h*2.5,b.y1-h*.2,b.x0+h*16,b.y1+h*3],h,'below "Illus."',1]);
       if(/©|20\d\d|pok[eé]mon\/|nintendo/i.test(t))zones.push([[b.x0-h*12,b.y0-h*2.6,b.x1+h*2,b.y0+h*.2],h,`above "${t}"`,2])}
     zones.sort((p,q)=>p[3]-q[3]);
@@ -653,11 +674,13 @@ async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
   let num=null,numText='',name=null,nameText='';
   if(need.num){st('Reading number…');
     // tight bands first (number line sits ~93–99% down), plain photo before the black/white clean-up
-    const bands=[[0,.5,.925,.99,'left'],[.5,1,.925,.99,'right'],[0,.55,.88,1,'left wide'],[.45,1,.88,1,'right wide']];
+    const bands=[[0,.5,.925,.99,'left'],[.5,1,.925,.99,'right'],[0,.55,.88,1,'left wide'],[.45,1,.88,1,'right wide'],[.06,.42,.935,.98,'left tight'],[.06,.42,.855,.9,'left tight higher'],[0,.55,.84,.93,'left higher (card in a case)'],[.45,1,.84,.93,'right higher (card in a case)']];
     let passes=[['0123456789/',false,false,''],['',false,false,' text'],['0123456789/',false,true,' clean'],['',true,true,' clean inverted']];
     const bb=opt.fast?bands.slice(0,2):bands;if(opt.fast)passes=passes.slice(0,2);
     outer:for(const [wl,inv,bin,pl] of passes)for(const [x0,x1,y0,y1,lab] of bb){
-      const t=await ocr(w,region(card,x0,y0,x1,y1,1.6,inv,bin),'11',wl,`Number ${lab}${pl}`,opt.quiet);numText+=' '+t;num=parseNum(t);if(num)break outer}}
+      const t=await ocr(w,region(card,x0,y0,x1,y1,1.6,inv,bin),'11',wl,`Number ${lab}${pl}`,opt.quiet);numText+=' '+t;num=parseNum(t);
+      if(num&&wl&&!num.pre&&+num.n===+num.tot){const t2=await ocr(w,region(card,x0,y0,x1,y1,1.6,inv,bin),'11','',`Number ${lab}${pl} (check for letters)`,opt.quiet);numText+=' '+t2;const p2=parseNum(t2);if(p2)num=p2}
+      if(num)break outer}}
   if(need.name){st('Reading name…');
     outer2:for(const bin of (opt.fast?[false]:[false,true]))for(const [mode,y0,y1] of [['7',.01,.1],['6',0,.13],['11',0,.13]]){
       const t=await ocr(w,region(card,0,y0,.82,y1,.8,false,bin),mode,'',`Name ${Math.round(y0*100)}–${Math.round(y1*100)}%${bin?' clean':''}`,opt.quiet);nameText+=' '+t;
@@ -741,10 +764,10 @@ async function scan(file,guide,info,hint,extras){
         if(k===b)sc=top?5:4;else if(k.startsWith(b)&&SUF.test(k.slice(b.length)))sc=top?4.5:3.5;else if(k.includes(b))sc=top?3.5:2.5;
         else if(b.length>=5&&k.includes(b.slice(0,5)))sc=2;best=Math.max(best,sc)});return best};
     if(r.num){
-      const n=+r.num.n,ids=[r.num.n,r.num.n.padStart(2,'0'),r.num.n.padStart(3,'0')].filter((x,i,a)=>a.indexOf(x)===i);
+      const pre=r.num.pre||'',dg=r.num.n.slice(pre.length),ids=[dg,dg.padStart(2,'0'),dg.padStart(3,'0')].map(x=>pre+x).concat(!pre&&+r.num.tot<=70?['TG'+dg,'GG'+dg]:[]).filter((x,i,a)=>a.indexOf(x)===i);
       let all=await briefs(await dex('/cards?localId=eq:'+encodeURIComponent(ids.join('|'))));
       if(!all.length){ // fallback: one number at a time, loose match, then keep exact numbers only
-        for(const id of ids){const b=await briefs(await dex('/cards?localId='+encodeURIComponent(id)));all=all.concat(b.filter(c=>/^\d+$/.test(c.localId)&&+c.localId===n))}
+        for(const id of ids){const b=await briefs(await dex('/cards?localId='+encodeURIComponent(id)));all=all.concat(b.filter(c=>sameNum(c.localId,r.num.n)||(!pre&&sameNum(String(c.localId).replace(/^[A-Z]+/i,''),dg))))}
         all=all.filter((c,i,a)=>a.findIndex(y=>y.id===c.id)===i)}
       const inSet=all.filter(c=>String(c.setTotal)===r.num.tot);
       dbg.notes.push(`Number lookup #${r.num.n}: ${all.length} card${all.length===1?'':'s'} found, ${inSet.length} in a set of ${r.num.tot}${inSet.length?' ('+inSet.slice(0,4).map(c=>c.name+' · '+c.setName).join(', ')+')':''}`);
@@ -755,14 +778,29 @@ async function scan(file,guide,info,hint,extras){
       for(const nm of mv.slice(0,2)){const b=await briefs(await dex('/cards?name='+encodeURIComponent(nm.v.name)));
         const keep=b.filter(c=>norm(c.name).includes(nm.v.k));
         dbg.notes.push(`Name lookup "${nm.v.name}": ${keep.length} card${keep.length===1?'':'s'}`);
-        cand=cand.concat(keep.reverse().map(c=>({c,s:nameScore(c)-1+(r.num&&/^\d+$/.test(c.localId)&&+c.localId===+r.num.n?3:0)+(r.num&&String(c.setTotal)===r.num.tot?2:0)})))}
+        cand=cand.concat(keep.reverse().map(c=>({c,s:nameScore(c)-1+(r.num&&(sameNum(c.localId,r.num.n)?3:!r.num.pre&&sameNum(String(c.localId).replace(/^[A-Z]+/i,''),r.num.n)?2:0))+(r.num&&String(c.setTotal)===r.num.tot?2:0)})))}
     }
     if(!r.num&&!r.name)throw new Error('Couldn’t read the name or number. Fill the frame with the card, avoid glare, and hold steady');
     // confirm against the raw number text even when the slash was misread (4/62 -> 462)
     const sq=(r.numText||'').replace(/[Oo]/g,'0').replace(/\s+/g,' ');
     const esc2=x=>String(x).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
     for(const x of cand){const c=x.c;if(!c.setTotal)continue;const id=String(c.localId).replace(/^0+(?=\d)/,'');
-      if(new RegExp(`(^|\\D)0*${esc2(id)}\\s?.?\\s?0?${c.setTotal}(\\D|$)`).test(sq))x.s+=4}
+      if(new RegExp(`(^|\\D)0*${esc2(id)}\\s?.?\\s?[A-Z]{0,3}\\s?0?${c.setTotal}(\\D|$)`,'i').test(sq))x.s+=4}
+    // card-type clues from everything the scanner read: 'VMAX rule', 'Evolves from Mew V', 'Dynamax' → a VMAX card, etc.
+    {const all=((r.numText||'')+' '+dbg.items.map(x=>x.text).join(' ')).replace(/\s+/g,' ');
+     let ty=null;
+     if(/vmax\s*rule|dynamax|pok[eé]m[oa]n\s*vmax/i.test(all))ty='vmax';
+     else if(/vstar\s*(rule|power)|pok[eé]m[oa]n\s*vstar/i.test(all))ty='vstar';
+     else if(/\bv\s*rule\b|pok[eé]m[oa]n\s*v\b.*prize/i.test(all))ty='v';
+     else if(/\bex\s*rule\b|pok[eé]m[oa]n\s*ex\b/i.test(all))ty='ex';
+     else if(/gx\s*rule|pok[eé]m[oa]n[-\s]*gx|\bgx\s*attack/i.test(all))ty='gx';
+     else if(/radiant\s*pok[eé]m[oa]n/i.test(all))ty='radiant';
+     const tg=/\bTG\s?\d|\bTG\b/.test(all),gg=/\bGG\s?\d/.test(all);
+     if(ty||tg||gg){dbg.notes.push(`Card clues: ${[ty&&ty.toUpperCase()+' card',tg&&'Trainer Gallery (TG)',gg&&'Galarian Gallery (GG)'].filter(Boolean).join(', ')}`);
+      for(const x of cand){const nk=norm(x.c.name),suf=(nk.match(/(vmax|vstar|gx|ex|v)$/)||[])[1]||'';
+        if(ty&&ty!=='radiant'){if(suf===ty)x.s+=2.5;else if(suf)x.s-=1;else x.s-=.5}
+        if(ty==='radiant'&&/^radiant/.test(nk))x.s+=2.5;
+        if(tg&&/^TG/i.test(x.c.localId))x.s+=1.5;if(gg&&/^GG/i.test(x.c.localId))x.s+=1.5}}}
     {const m=new Map();for(const x of cand){const o=m.get(x.c.id);if(!o||x.s>o.s)m.set(x.c.id,x)}cand=[...m.values()]}
     cand.sort((a,b)=>b.s-a.s);results=cand.map(x=>x.c).filter((c,i,a)=>a.findIndex(y=>y.id===c.id)===i).slice(0,60);
     const uniq=cand.filter((x,i,a)=>a.findIndex(y=>y.c.id===x.c.id)===i),top=uniq[0],best=top&&((top.s>=5&&(!uniq[1]||uniq[1].s<top.s))||(uniq.length===1&&top.s>=3));
@@ -835,7 +873,7 @@ function renderPbox(){ // live preview only: nothing is saved until Add / Save
 async function lookupGraded(){
   const f=formState();if(!f.isG)return;const key=f.g.grader+' '+f.g.grade;if(draft._gc[key])return renderPbox();
   draft._gc[key]={st:'loading'};renderPbox();const d=draft;
-  try{const g=await gradedPrice({...d,variant:f.variant,graded:f.g});d._gc[key]=g?{st:'ok',p:g.p,src:g.src}:{st:'none',msg:'No recent sales found'}}
+  try{const g=await gradedPrice({...d,variant:f.variant,graded:f.g});d._gc[key]=g.p!=null?{st:'ok',p:g.p,src:g.src}:{st:'none',msg:g.why||'No recent sales found'}}
   catch(e){const code=+(String(e.message).match(/\d{3}/)||[0])[0];
     d._gc[key]={st:'err',msg:code===401||code===403?'Needs a paid Price Tracker plan':code===429?'Daily lookup limit reached':code?'Lookup failed ('+code+')':'Lookup blocked (network)'}}
   if(draft===d)renderPbox();
@@ -855,7 +893,7 @@ async function saveDraft(){
   if(isNew)cards.push(draft);else{const i=cards.findIndex(c=>c.uid===draft.uid);if(i>-1)cards[i]=draft}
   const c=isNew?cards[cards.length-1]:cards.find(x=>x.uid===draft.uid);
   close();persist();renderAll();toast(isNew?'Added':'Saved');
-  if(c.graded&&c.gradedPrice==null&&!(looked&&looked.st!=='loading')){try{const g=await gradedPrice(c);c.gUpdated=Date.now();if(g){c.gradedPrice=g.p;c.gSrc=g.src;persist();renderAll()}else toast('No recent graded sales found — set a manual value',4000)}catch(e){toast('Graded lookup failed — set a manual value',4000)}}
+  if(c.graded&&c.gradedPrice==null&&!(looked&&looked.st!=='loading')){try{const g=await gradedPrice(c);c.gUpdated=Date.now();if(g.p!=null){c.gradedPrice=g.p;c.gSrc=g.src;persist();renderAll()}else toast('No recent graded sales found — set a manual value',4000)}catch(e){toast('Graded lookup failed — set a manual value',4000)}}
 }
 function settingsView(){
   open(`<h3>Settings<button data-x aria-label="Close">×</button></h3>
