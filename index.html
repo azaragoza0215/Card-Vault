@@ -89,6 +89,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 .row .p .s{font-weight:400}
 .empty{text-align:center;padding:40px 16px;color:var(--mute)}
 .empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
+.credit{font-size:13px;color:var(--mute);margin:12px 2px 0}.credit a,.prices a{color:inherit}
 .fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));border-radius:99px;min-height:56px;padding:0 22px;font-size:17px;font-weight:700;box-shadow:0 8px 24px rgba(215,38,30,.4);z-index:5}
 </style>
 <main class="wrap">
@@ -102,6 +103,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
     </select>
   </div>
   <div class="list" id="list"></div>
+  <p class="credit" id="credit"></p>
   <div style="height:90px"></div>
 </main>
 <button class="btn fab" id="addBtn">+ Add card</button>
@@ -224,6 +226,8 @@ function renderList(){
   const chg=c=>(c.prevUnit!=null&&unit(c)!=null)?(unit(c)-c.prevUnit)*(c.qty||1):0;
   a.sort(s==='name'?(x,y)=>x.name.localeCompare(y.name):s==='added'?(x,y)=>(y.added||0)-(x.added||0):s==='change'?(x,y)=>Math.abs(chg(y))-Math.abs(chg(x)):(x,y)=>cval(y)-cval(x));
   if(!cards.length){$('list').innerHTML='<div class="empty" style="grid-column:1/-1"><b>No cards yet</b>Tap “+ Add card”, search a name like “Charizard”, and pick your printing.</div>';return}
+  const piUsed=cards.some(c=>(c.graded&&c.gSrc==='pi')||c.rawSrc==='pi');
+  $('credit').innerHTML=piUsed?'Some prices: <a href="https://www.pokeinvest.io" target="_blank" rel="noopener">Prices by PokeInvest</a>':'';
   $('list').innerHTML=a.map(c=>{
     const u=unit(c), d=c.prevUnit!=null&&u!=null?u-c.prevUnit:null;
     const tag=c.graded?`<span class="tag">${esc(c.graded.grader)} ${esc(c.graded.grade)}</span>`:`<span class="tag raw">${esc(c.variant?vname(c.variant):'Raw')}</span>`;
@@ -284,18 +288,35 @@ function tcgIdOf(full,variant){const vd=full?.variantsDetailed||[];const want=St
 const vname=v=>VNAMES[v]||String(v).replace(/[-_]/g,' ').replace(/\b\w/g,m=>m.toUpperCase());
 function gradeKey(g){return g.grader.toLowerCase()+String(g.grade).replace('.','_')}
 function num(x){if(typeof x==='number')return x;if(x&&typeof x==='object'){for(const k of ['smartMarketPrice','marketPrice','medianPrice','averagePrice','avgPrice','average','median','price','value']){const v=x[k];if(typeof v==='number')return v;if(v&&typeof v==='object'&&typeof v.price==='number')return v.price}}return null}
-async function graded(c){
-  const q=encodeURIComponent(c.name+' '+String(c.number).split('/')[0]);
-  const base=PPT_PROXY.replace(/\/+$/,'')+'/api/v2';
-  const url=c.tcgId?`${base}/cards?tcgPlayerId=${encodeURIComponent(c.tcgId)}&includeEbay=true`:`${base}/cards?search=${q}&includeEbay=true&limit=8`;
-  const r=await fetch(url);
-  if(!r.ok)throw new Error('Price Tracker error '+r.status);
+async function pptCard(c,ebay){ // Pokémon Price Tracker card record (through the Worker)
+  const q=encodeURIComponent(c.name+' '+String(c.number).split('/')[0]),base=PPT_PROXY.replace(/\/+$/,'')+'/api/v2',e=ebay?'&includeEbay=true':'';
+  const url=c.tcgId?`${base}/cards?tcgPlayerId=${encodeURIComponent(c.tcgId)}${e}`:`${base}/cards?search=${q}${e}&limit=8`;
+  const r=await fetch(url);if(!r.ok)throw new Error('Price Tracker error '+r.status);
   const j=await r.json();let arr=Array.isArray(j.data)?j.data:(j.data?[j.data]:[]);
   const n=String(c.number).split('/')[0].replace(/^0+/,'').toLowerCase(), sn=(c.set||'').toLowerCase();
   const score=x=>{const xn=String(x.cardNumber??x.number??'').split('/')[0].replace(/^0+/,'').toLowerCase();const xs=String(x.setName??x.set?.name??x.set??'').toLowerCase();return (xn===n?2:0)+(xs&&(xs.includes(sn)||sn.includes(xs))?1:0)};
-  let best;if(c.tcgId)best=arr[0];else{arr.sort((a,b)=>score(b)-score(a));best=arr[0];if(best&&score(best)<2)best=null}if(!best)return null;
-  const sbg=best.ebay?.salesByGrade||best.ebay?.grades||best.graded||{};
-  return num(sbg[gradeKey(c.graded)]);
+  if(c.tcgId)return arr[0]||null;arr.sort((a,b)=>score(b)-score(a));return arr[0]&&score(arr[0])>=2?arr[0]:null;
+}
+async function graded(c){const best=await pptCard(c,true);if(!best)return null;const sbg=best.ebay?.salesByGrade||best.ebay?.grades||best.graded||{};return num(sbg[gradeKey(c.graded)])}
+const piCache={};
+async function pokeinvest(c){ // PokeInvest card: ungraded + every grade with sales (through the Worker)
+  const k=c.name+'|'+c.set+'|'+c.number;if(piCache[k])return piCache[k];
+  const r=await fetch(`${PPT_PROXY.replace(/\/+$/,'')}/pi/card?name=${encodeURIComponent(c.name)}&set=${encodeURIComponent(c.set||'')}&number=${encodeURIComponent(c.number||'')}`);
+  if(r.status===404)return piCache[k]=null;if(!r.ok)throw new Error('PokeInvest error '+r.status);return piCache[k]=await r.json();
+}
+function piGrade(d,g){if(!d||!Array.isArray(d.graded))return null;const want=String(g.grade);
+  const e=d.graded.find(x=>String(x.grader).toUpperCase()===g.grader&&(String(x.grade)===want||String(x.grade).replace(/[^\d.]/g,'')===want));
+  return e&&e.median_usd!=null?+e.median_usd:null}
+async function gradedPrice(c){ // PokeInvest first, then Pokémon Price Tracker
+  let err=null;
+  try{const d=await pokeinvest(c),p=piGrade(d,c.graded);if(p!=null)return {p,src:'pi'}}catch(e){err=e}
+  try{const p=await graded(c);if(p!=null)return {p,src:'ppt'}}catch(e){if(err)throw err;throw e}
+  return null;
+}
+async function rawFallback(c){ // when TCGdex has no price: Pokémon Price Tracker, then PokeInvest's ungraded median
+  try{const b=await pptCard(c,false),m=b&&(b.prices?.market??b.prices?.low);if(m!=null)return {p:+m,src:'ppt'}}catch(e){}
+  try{const d=await pokeinvest(c),m=d?.ungraded?.median_usd;if(m!=null)return {p:+m,src:'pi'}}catch(e){}
+  return null;
 }
 
 let busy=false;
@@ -310,7 +331,8 @@ async function refresh(silent){
     for(const c of cards){
       const prev=unit(c);
       if(got[c.id]){const pr=pricesOf(got[c.id]);c._prices=pr;const p=rawFrom(pr,c.variant);if(p!=null)c.rawPrice=p;c.tcgId=c.tcgId||tcgIdOf(got[c.id],c.variant)}
-      if(c.graded&&(c.gradedPrice==null||!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await graded(c);c.gUpdated=Date.now();if(g!=null)c.gradedPrice=g;else gerr=gerr||'Some graded cards had no recent sales'}catch(e){gerr=e.message.startsWith('Price')?e.message:'Graded lookup blocked (network/CORS)'}}
+      if(c.rawPrice==null||(!got[c.id]&&c.rawSrc)){const rf=await rawFallback(c);if(rf){c.rawPrice=rf.p;c.rawSrc=rf.src}}
+      if(c.graded&&(c.gradedPrice==null||!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await gradedPrice(c);c.gUpdated=Date.now();if(g){c.gradedPrice=g.p;c.gSrc=g.src}else gerr=gerr||'Some graded cards had no recent sales'}catch(e){const m=String(e.message);gerr=/429/.test(m)?'Daily graded lookup limit reached':/Price|PokeInvest/.test(m)?m:'Graded lookup blocked (network)'}}
       const now=unit(c);if(prev!=null&&now!=null&&prev!==now)c.prevUnit=prev;
       c.updated=Date.now();
     }
@@ -760,6 +782,7 @@ async function pickCard(b){
   const pr=pricesOf(f),v0=Object.keys(pr)[0]||(f?.variants?.holo?'holo':'normal');
   formView({uid:uid(),id:b.id,name:f?.name||b.name,set:f?.set?.name||b.setName,number:b.localId+(b.setTotal?'/'+b.setTotal:''),img:b.img,imgLarge:f?.image?f.image+'/high.webp':b.img,variant:v0,_prices:pr,tcgId:tcgIdOf(f,v0),qty:1,graded:null,rawPrice:rawFrom(pr,v0),gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()},true);
   if(!f)toast('Couldn’t load prices for this card — you can set a manual value',4000);
+  if(draft&&draft.rawPrice==null){const d=draft;rawFallback(d).then(rf=>{if(rf&&draft===d&&d.rawPrice==null){d.rawPrice=rf.p;d.rawSrc=rf.src;renderPbox()}})}
 }
 function formView(c,isNew){
   draft=JSON.parse(JSON.stringify(c));
@@ -798,15 +821,15 @@ function renderPbox(){ // live preview only: nothing is saved until Add / Save
   let gp=null,gtxt='';
   if(f.isG){if(!gq||gq.st==='loading')gtxt='<span class="muted">Looking up…</span>';else if(gq.st==='ok'){gp=gq.p;gtxt=money(gp)}else gtxt=`<span class="muted">${esc(gq.msg)}</span>`}
   const fb=f.isG&&gp==null&&f.manual==null&&gq&&gq.st!=='loading',unitV=f.manual!=null?f.manual:f.isG?(gp??(fb?raw:null)):raw;
-  box.innerHTML=`<div><span>Raw market (${esc(vname(f.variant))})</span><b>${money(raw)}</b></div>`+
-    (f.isG?`<div><span>${esc(key)} (eBay sold)</span><b>${gtxt}</b></div>`:'')+
+  box.innerHTML=`<div><span>Raw market (${esc(vname(f.variant))})${draft.rawSrc==='pi'&&!draft._prices?.[f.variant]?' · <a href="https://www.pokeinvest.io" target="_blank" rel="noopener">Prices by PokeInvest</a>':''}</span><b>${money(raw)}</b></div>`+
+    (f.isG?`<div><span>${esc(key)}${gq?.src==='pi'?' · <a href="https://www.pokeinvest.io" target="_blank" rel="noopener">Prices by PokeInvest</a>':gq?.src==='ppt'?' · Pokémon Price Tracker':''}</span><b>${gtxt}</b></div>`:'')+
     `<div style="border-top:1px solid var(--line);margin-top:6px;padding-top:6px"><span>Counts as${f.manual!=null?' (manual)':fb?' (raw price for now)':''}</span><b>${unitV==null?'—':money(unitV)+(f.qty>1?` × ${f.qty} = ${money(unitV*f.qty)}`:'')}</b></div>`+
     (draft.updated&&!draft._new?`<div class="muted"><span>Prices updated</span><span>${ago(draft.updated)}</span></div>`:'');
 }
 async function lookupGraded(){
   const f=formState();if(!f.isG)return;const key=f.g.grader+' '+f.g.grade;if(draft._gc[key])return renderPbox();
   draft._gc[key]={st:'loading'};renderPbox();const d=draft;
-  try{const p=await graded({...d,variant:f.variant,graded:f.g});d._gc[key]=p!=null?{st:'ok',p}:{st:'none',msg:'No recent sales found'}}
+  try{const g=await gradedPrice({...d,variant:f.variant,graded:f.g});d._gc[key]=g?{st:'ok',p:g.p,src:g.src}:{st:'none',msg:'No recent sales found'}}
   catch(e){const code=+(String(e.message).match(/\d{3}/)||[0])[0];
     d._gc[key]={st:'err',msg:code===401||code===403?'Needs a paid Price Tracker plan':code===429?'Daily lookup limit reached':code?'Lookup failed ('+code+')':'Lookup blocked (network)'}}
   if(draft===d)renderPbox();
@@ -818,7 +841,7 @@ function readForm(){
   const ng=isG?{grader:$('fgr').value,grade:$('fgd').value}:null;
   if(JSON.stringify(ng)!==JSON.stringify(draft.graded))draft.gradedPrice=null;
   draft.graded=ng;
-  if(ng){const gq=draft._gc?.[ng.grader+' '+ng.grade];if(gq?.st==='ok'){draft.gradedPrice=gq.p;draft.gUpdated=Date.now()}else if(gq&&gq.st!=='loading')draft.gUpdated=Date.now()}
+  if(ng){const gq=draft._gc?.[ng.grader+' '+ng.grade];if(gq?.st==='ok'){draft.gradedPrice=gq.p;draft.gSrc=gq.src;draft.gUpdated=Date.now()}else if(gq&&gq.st!=='loading')draft.gUpdated=Date.now()}
   if(draft._prices&&draft._prices[draft.variant]){const v=draft._prices[draft.variant];draft.rawPrice=v.market??v.mid??v.low??null}
 }
 async function saveDraft(){
@@ -826,7 +849,7 @@ async function saveDraft(){
   if(isNew)cards.push(draft);else{const i=cards.findIndex(c=>c.uid===draft.uid);if(i>-1)cards[i]=draft}
   const c=isNew?cards[cards.length-1]:cards.find(x=>x.uid===draft.uid);
   close();persist();renderAll();toast(isNew?'Added':'Saved');
-  if(c.graded&&c.gradedPrice==null&&!(looked&&looked.st!=='loading')){try{const g=await graded(c);c.gUpdated=Date.now();if(g!=null){c.gradedPrice=g;persist();renderAll()}else toast('No recent graded sales found — set a manual value',4000)}catch(e){toast('Graded lookup failed — set a manual value',4000)}}
+  if(c.graded&&c.gradedPrice==null&&!(looked&&looked.st!=='loading')){try{const g=await gradedPrice(c);c.gUpdated=Date.now();if(g){c.gradedPrice=g.p;c.gSrc=g.src;persist();renderAll()}else toast('No recent graded sales found — set a manual value',4000)}catch(e){toast('Graded lookup failed — set a manual value',4000)}}
 }
 function settingsView(){
   open(`<h3>Settings<button data-x aria-label="Close">×</button></h3>
