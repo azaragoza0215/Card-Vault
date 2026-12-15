@@ -184,7 +184,9 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2', PPT_KEY='pokeprice_free_db11a78b4f1909864c365b289783dac0c20c11b27ec8c51f';
+const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
+  // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
+  PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
 const K={cards:'cv.cards',hist:'cv.history',set:'cv.settings',last:'cv.lastRefresh'};
 const load=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('Could not save on this device')}};
@@ -284,8 +286,9 @@ function gradeKey(g){return g.grader.toLowerCase()+String(g.grade).replace('.','
 function num(x){if(typeof x==='number')return x;if(x&&typeof x==='object'){for(const k of ['smartMarketPrice','marketPrice','medianPrice','averagePrice','avgPrice','average','median','price','value']){const v=x[k];if(typeof v==='number')return v;if(v&&typeof v==='object'&&typeof v.price==='number')return v.price}}return null}
 async function graded(c){
   const q=encodeURIComponent(c.name+' '+String(c.number).split('/')[0]);
-  const url=c.tcgId?`${PPT}/cards?tcgPlayerId=${encodeURIComponent(c.tcgId)}&includeEbay=true`:`${PPT}/cards?search=${q}&includeEbay=true&limit=8`;
-  const r=await fetch(url,{headers:{Authorization:'Bearer '+PPT_KEY}});
+  const base=PPT_PROXY.replace(/\/+$/,'')+'/api/v2';
+  const url=c.tcgId?`${base}/cards?tcgPlayerId=${encodeURIComponent(c.tcgId)}&includeEbay=true`:`${base}/cards?search=${q}&includeEbay=true&limit=8`;
+  const r=await fetch(url);
   if(!r.ok)throw new Error('Price Tracker error '+r.status);
   const j=await r.json();let arr=Array.isArray(j.data)?j.data:(j.data?[j.data]:[]);
   const n=String(c.number).split('/')[0].replace(/^0+/,'').toLowerCase(), sn=(c.set||'').toLowerCase();
@@ -726,7 +729,7 @@ async function saveDraft(){
 }
 function settingsView(){
   open(`<h3>Settings<button data-x aria-label="Close">×</button></h3>
-  <p class="note" style="margin:0 0 14px">Card info, images and raw prices: TCGdex. Graded values: Pokémon Price Tracker (key built in).</p>
+  <p class="note" style="margin:0 0 14px">Card info, images and raw prices: TCGdex. Graded values: Pokémon Price Tracker, through your Cloudflare Worker.</p>
   <div class="f">
     <b>Backup &amp; move devices</b>
     <p class="note" style="margin:0">Your collection lives in this browser. Export to back it up or move it to your phone.</p>
