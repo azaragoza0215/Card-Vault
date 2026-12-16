@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.15</small>
+        <small class="ver" id="ver">v0.0.16</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -173,6 +173,7 @@ body:not([data-tab="home"]) .hero{padding-bottom:16px}
 .pick{display:grid;grid-template-columns:90px minmax(0,1fr);gap:14px;align-items:center;margin-bottom:6px}
 .pick img{width:90px;border-radius:8px}
 .acts2{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:4px}
+.pbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.pbar i{display:block;height:100%;background:var(--red);border-radius:4px;transition:width .4s}
 .danger{background:transparent;color:var(--down);border:1px solid var(--line)}
 .prices{background:var(--card);border-radius:12px;padding:10px 12px;font-size:14px;border:1px solid var(--line)}
 .prices div{display:flex;justify-content:space-between;gap:10px}
@@ -244,7 +245,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.15'; // bump on every change
+const VERSION='v0.0.16'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -347,12 +348,12 @@ const keptKey=u=>u.replace(/^https:\/\/assets\.tcgdex\.net\//,'').replace(/\/low
 const isKept=u=>!!(u&&kept[keptKey(u)]);
 function picSrc(c){return picDown&&Date.now()-picDown<6e5&&isKept(c.img)?proxied(c.img,1):c.img} // TCGdex just failed: go straight to your own copy
 function keepStats(){const have=cards.filter(c=>isDex(c.img));return {n:have.filter(c=>isKept(c.img)).length,of:have.length}}
-function keepLine(){const k=keepStats();return `Picture backup: ${k.n} of ${k.of} card picture${k.of===1?'':'s'} kept in your cloud save${keepNote?' — '+keepNote:''}`}
+function keepLine(){const k=keepStats();return `Picture backup: ${k.of?Math.round(k.n/k.of*100)+'% · ':''}${k.n} of ${k.of} card picture${k.of===1?'':'s'} kept in your cloud save${keepNote?' — '+keepNote:''}`}
 function keepSoon(ms){clearTimeout(keepT);keepT=setTimeout(()=>keepPics().catch(()=>{}),ms||5000)}
 async function keepPics(){const pass=load('cv.vaultPass','');if(!pass||keepBusy||Date.now()<keepWait)return;keepBusy=true;let n=0,miss=0;
   try{for(const c of cards.slice()){if(!isDex(c.img)||isKept(c.img))continue;
       let r=null;try{r=await fetch(PPT_PROXY+'/pic?u='+encodeURIComponent(c.img),{method:'PUT',headers:{'X-Vault-Pass':pass}})}catch(e){keepWait=Date.now()+3e5;keepNote='offline, will try again';break}
-      if(r.ok){kept[keptKey(c.img)]=1;n++;miss=0;keepNote='';if(n%10===0)save('cv.kept',kept);await new Promise(z=>setTimeout(z,120));continue}
+      if(r.ok){kept[keptKey(c.img)]=1;n++;miss=0;keepNote='';if(n%10===0)save('cv.kept',kept);{const e=$('keepstat');if(e)e.textContent=keepLine()}await new Promise(z=>setTimeout(z,120));continue}
       if(r.status===502){if(++miss>=3){keepWait=Date.now()+6e5;keepNote='TCGdex pictures are down right now, will try again';break}continue} // one missing picture must not block the rest
       if(r.status===507){keepWait=Date.now()+36e5;keepNote='daily storage limit reached, continues later'}
       else{keepWait=Date.now()+864e5;keepNote=r.status===404||r.status===405?'needs Worker v0.0.6 (see Claude’s steps)':r.status===401?'wrong passcode':'not available ('+r.status+')'}
@@ -516,6 +517,7 @@ async function readCardNative(card,dict,need,opt){ // one read of the whole flat
   return {num,numText:(r.text||'')+more,name:name&&name.sim>=.7?name:null,raw:((r.text||'')+more).replace(/\s+/g,' ').trim(),native:true}}
 const lazyTess={async setParameters(...a){return (await realTess()).setParameters(...a)},async recognize(...a){return (await realTess()).recognize(...a)}}; // in the app the built-in reader is only loaded if the native one comes up empty
 function loadTess(){return NATIVE?Promise.resolve(lazyTess):realTess()}
+const awakeWhy=new Set();function keepOn(why,on){on?awakeWhy.add(why):awakeWhy.delete(why);try{NATIVE&&NATIVE.keepAwake&&NATIVE.keepAwake(awakeWhy.size>0)}catch(e){}}
 function copyText(t){if(NATIVE&&NATIVE.copy){try{if(NATIVE.copy(t)!==false)return Promise.resolve()}catch(e){}}return navigator.clipboard.writeText(t)}
 function loadCV(){
   if(!cvP)cvP=loadScript(CDN+'@techstark/opencv-js@4.12.0-release.1/dist/opencv.js').then(async()=>{
@@ -1062,8 +1064,9 @@ function settingsView(){
     ${load('cv.vaultPass','')?'<div class="acts2"><button type="button" class="ghost" id="vpush">Save to cloud now</button><button type="button" class="ghost" id="vpull">Load from cloud</button></div>':''}
     ${load('cv.vaultPass','')?`<p class="note" id="keepstat" style="margin:0">${esc(keepLine())}</p>`:''}
     <p class="note" style="margin:0">Scanner memory: ${Object.keys(known).length} card${Object.keys(known).length===1?'':'s'} learned.</p>
-    <p class="note" style="margin:0">Card picture index: ${Object.keys(IDX).length?`${Object.keys(IDX).length} sets · ${idxCount().toLocaleString()} cards — Fast scan recognizes these by picture`:'empty — build it once so Fast scan can recognize cards by picture'}</p>
-    <div class="acts2"><button type="button" class="btn" id="idxBuild" style="flex:1 1 auto">${Object.keys(IDX).length?'Add more sets to the index':'Build the picture index'}</button>${Object.keys(IDX).length?'<button type="button" class="danger" id="idxClr">Clear</button>':''}</div>
+    <p class="note" id="idxstat" style="margin:0">${esc(idxLine())}</p>
+    <div class="pbar" id="idxstatBar" style="${idxJob?'':'display:none'}"><i style="width:${idxPct()||0}%"></i></div>
+    <div class="acts2"><button type="button" class="btn" id="idxBuild" style="flex:1 1 auto">${idxJob?'See the download':Object.keys(IDX).length?'Add more sets to the index':'Build the picture index'}</button>${Object.keys(IDX).length?'<button type="button" class="danger" id="idxClr">Clear</button>':''}</div>
     <div class="acts2"><button type="button" class="ghost" id="memView">See what it learned</button><button type="button" class="ghost" id="learnAll">Learn my collection's pictures</button></div>
   </div>
   <div class="f">
@@ -1189,7 +1192,9 @@ async function buildSet(sid,job){ // download one set's pictures (through your W
   const s=await dex('/sets/'+encodeURIComponent(sid)),list=(s?.cards||[]).filter(c=>c.image&&c.localId!=null),N=list.length;if(!N)return 0;
   const fps=new Array(N);let i=0,ok=0;if(job){job.setName=s.name||sid;job.done=0;job.total=N}
   await Promise.all([0,1,2,3,4,5].map(async()=>{while(i<N&&!(job&&job.stop)){const j=i++,c=list[j];
-    for(let a=0;a<2&&!fps[j];a++)try{const im=await loadPic(c.image+'/low.webp'),cv=document.createElement('canvas');cv.width=300;cv.height=419;cv.getContext('2d').drawImage(im,0,0,300,419);fps[j]=cardFp(cv);ok++}catch(e){}
+    for(let a=0,free=0;a<2&&!fps[j];a++)try{const im=await loadPic(c.image+'/low.webp'),cv=document.createElement('canvas');cv.width=300;cv.height=419;cv.getContext('2d').drawImage(im,0,0,300,419);fps[j]=cardFp(cv);ok++}
+      catch(e){if(job&&!job.stop&&free<40&&(document.hidden||navigator.onLine===false||Date.now()-visAt<4000)){free++;a--; // the app was in the background or offline: that is not a missing picture
+          do{await new Promise(z=>setTimeout(z,800))}while((document.hidden||navigator.onLine===false)&&!job.stop)}}
     if(job)job.done++}}));
   if(job&&job.stop)return -1;
   if(ok<N*.5)throw new Error(`only ${ok} of ${N} pictures loaded`);
@@ -1261,24 +1266,42 @@ async function indexView(){
   <p class="muted" style="margin:0">Fingerprints the official picture of every card in the series you tick, so Fast scan can recognize those cards by picture instead of reading them. Do it once, on a PC or on Wi‑Fi: it downloads every card’s picture. With cloud save on, your other devices then download just the small finished index.</p>
   <p class="note" id="idxNow" style="margin:8px 0 0">${Object.keys(IDX).length} sets indexed · ${idxCount()} cards</p>
   <div class="tray" id="idxSeries">${L.map(s=>{const done=s.sets.filter(x=>IDX[x.id]).length,n=s.sets.reduce((a,x)=>a+x.n,0);return `<label class="trow" style="grid-template-columns:28px 1fr;cursor:pointer"><input type="checkbox" data-serie="${esc(s.id)}" ${sel.has(s.id)?'checked':''} style="width:22px;height:22px"><div><b>${esc(s.name)}</b><div class="muted" style="font-size:13px">${s.sets.length} sets · ${n.toLocaleString()} cards${done?` · ${done} indexed`:''}</div></div></label>`}).join('')}</div>
-  <p class="note" id="idxProg" style="margin:10px 0 0;min-height:1.4em"></p>
+  <div class="pbar" id="idxBar" style="margin-top:12px;display:none"><i></i></div>
+  <p class="note" id="idxProg" style="margin:8px 0 0;min-height:1.4em"></p>
+  <p class="note" style="margin:6px 0 0">Once it starts you can close this and keep using Card Vault: it keeps downloading in the background and Settings shows the percentage. If you leave the app it pauses, and picks up where it left off when you come back.</p>
   <div class="acts2"><button type="button" class="ghost" id="idxStop" style="display:none">Stop</button><button type="button" class="btn" id="idxGo" style="flex:1 1 auto">Start</button></div>`);
   idxProgress()}
-function idxProgress(){const p=$('idxProg');if(!p)return;const j=idxJob,go=$('idxGo'),st=$('idxStop'),now=$('idxNow');
+function idxPct(){const j=idxJob;if(!j||!j.all)return j?0:null;const cur=j.total?Math.min(1,(j.done||0)/j.total)*(j.cur||0):0;return Math.max(0,Math.min(100,Math.round((j.before+cur)/j.all*100)))}
+function idxLine(){const j=idxJob,have=Object.keys(IDX).length;
+  if(j)return `Card picture index: downloading ${idxPct()}% · set ${Math.min((j.base||0)+j.i+1,j.nAll||j.n)} of ${j.nAll||j.n}${j.setName?' · '+j.setName:''} — keeps going while you use the app`;
+  return 'Card picture index: '+(have?`${have} sets · ${idxCount().toLocaleString()} cards — Fast scan recognizes these by picture`:'empty — build it once so Fast scan can recognize cards by picture')}
+let idxTickT=0,visAt=0;document.addEventListener('visibilitychange',()=>{visAt=Date.now()});
+function idxProgress(){clearTimeout(idxTickT);const j=idxJob,p=$('idxProg'),go=$('idxGo'),st=$('idxStop'),now=$('idxNow'),bar=$('idxBar'),sl=$('idxstat'),sb=$('idxstatBar'),bb=$('idxBuild'),pct=idxPct();
   if(now)now.textContent=`${Object.keys(IDX).length} sets indexed · ${idxCount()} cards`;
-  if(j){p.textContent=j.msg||`Set ${Math.min(j.i+1,j.n)} of ${j.n} · ${j.setName||'…'} · ${j.done||0}/${j.total||0} pictures${j.bad?` · ${j.bad} sets failed`:''}`;if(go){go.disabled=true;go.textContent='Working…'}if(st)st.style.display='';setTimeout(idxProgress,400)}
+  if(sl)sl.textContent=idxLine();if(sb){sb.style.display=j?'':'none';sb.firstElementChild.style.width=(pct||0)+'%'}
+  if(bb&&j)bb.textContent='See the download';
+  if(bar){bar.style.display=j?'':'none';bar.firstElementChild.style.width=(pct||0)+'%'}
+  if(j){if(p)p.textContent=j.msg||`${pct}% · set ${Math.min((j.base||0)+j.i+1,j.nAll||j.n)} of ${j.nAll||j.n} · ${j.setName||'…'} · ${j.done||0}/${j.total||0} pictures${j.bad?` · ${j.bad} sets failed`:''}`;
+    if(go){go.disabled=true;go.textContent='Downloading…'}if(st)st.style.display='';idxTickT=setTimeout(idxProgress,500)} // keeps ticking with every sheet closed: Settings picks it up whenever it is opened
   else{if(go){go.disabled=false;go.textContent='Start'}if(st)st.style.display='none'}}
-async function idxRun(){ // index every set of the ticked series that isn't indexed yet
+async function idxRun(resume){ // index every set of the ticked series that isn't indexed yet; resume = the series of a download that was cut off
   if(idxJob)return;const series=load('cv.seriesList',null);if(!series)return;
-  const sel=[...document.querySelectorAll('#idxSeries [data-serie]')].filter(c=>c.checked).map(c=>c.dataset.serie);save('cv.idxSeries',sel);
-  const todo=series.list.filter(s=>sel.includes(s.id)).flatMap(s=>s.sets).filter(x=>!IDX[x.id]);
-  if(!todo.length){const p=$('idxProg');if(p)p.textContent='Everything you ticked is already indexed.';return}
-  const job=idxJob={i:0,n:todo.length,done:0,total:0,bad:0,stop:false};idxProgress();let cards=0,lastErr='';
-  try{for(;job.i<todo.length&&!job.stop;job.i++){job.setName=todo[job.i].name;job.done=0;job.total=todo[job.i].n;
-      try{const n=await buildSet(todo[job.i].id,job);if(n>0)cards+=n}catch(e){job.bad++;lastErr=e.message||String(e);if(job.bad>=3&&!cards)break}}}
-  finally{idxJob=null;await idxMetaPush();
+  const sel=resume||[...document.querySelectorAll('#idxSeries [data-serie]')].filter(c=>c.checked).map(c=>c.dataset.serie);if(!resume)save('cv.idxSeries',sel);
+  const want=series.list.filter(s=>sel.includes(s.id)).flatMap(s=>s.sets),todo=want.filter(x=>!IDX[x.id]),sum=a=>a.reduce((t,x)=>t+(x.n||1),0);
+  if(!todo.length){save('cv.idxRun',null);const p=$('idxProg');if(p)p.textContent='Everything you ticked is already indexed.';return}
+  // the percentage counts everything you ticked, so it carries on from where it was after a restart
+  const job=idxJob={i:0,n:todo.length,done:0,total:0,bad:0,stop:false,all:sum(want),before:sum(want)-sum(todo),cur:0,base:want.length-todo.length,nAll:want.length};let cards=0,lastErr='';
+  save('cv.idxRun',{sel,t:Date.now()});keepOn('idx',true);idxProgress(); // remembered until it finishes, so a restart picks it back up
+  try{for(;job.i<todo.length&&!job.stop;job.i++){job.setName=todo[job.i].name;job.done=0;job.total=todo[job.i].n;job.cur=todo[job.i].n||1;
+      try{const n=await buildSet(todo[job.i].id,job);if(n>0)cards+=n}catch(e){job.bad++;lastErr=e.message||String(e);if(job.bad>=3&&!cards)break}
+      if(!job.stop){job.before+=job.cur;job.cur=0;job.done=0;job.total=0}}}
+  finally{idxJob=null;save('cv.idxRun',null);keepOn('idx',false);await idxMetaPush();
     const p=$('idxProg'),msg=job.bad>=3&&!cards?`Stopped: the pictures aren’t loading (${lastErr}). Is the Worker on v0.0.5?`:`${job.stop?'Stopped':'Done'}: added ${cards.toLocaleString()} cards${job.bad?` · ${job.bad} sets failed (run it again to retry)`:''}${load('cv.vaultPass','')?' · saved to cloud':' · turn on cloud save to share it with your phone'}`;
-    idxProgress();if(p)p.textContent=msg;else toast(msg,5000)}}
+    idxProgress();if(p)p.textContent=msg;else toast('Card picture index — '+msg,6000)}}
+function idxResume(){ // a download that was cut off (app closed, page reloaded) carries on by itself
+  const r=load('cv.idxRun',null);if(!r||!r.sel||idxJob)return;
+  if(Date.now()-(r.t||0)>14*864e5||!load('cv.seriesList',null)){save('cv.idxRun',null);return}
+  idxReady.then(()=>{if(idxJob||idxBuilding){setTimeout(idxResume,15000);return}toast('Picking the card picture download back up — the percentage is in Settings',5000);idxRun(r.sel)})}
 function loadPic(u){return new Promise((res,rej)=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>res(im);im.onerror=()=>rej(new Error('picture'));im.src=proxied(u)})}
 async function learnCollection(btn){ // fingerprint the official picture of every card you own (through your Worker)
   const todo=cards.filter(c=>c.id&&c.img&&!(known[c.id]?.fps||[]).some(f=>f.src==='img'));let n=0,bad=0;
@@ -1664,10 +1687,10 @@ function setupZoom(tr){ // camera zoom (if the phone allows it) makes far-away c
   const set=z=>{tr.applyConstraints({advanced:[{zoom:z}]}).catch(()=>{});b.textContent=z+'×';save('cv.zoom',z);track=null;save('cv.track',null)};
   b.style.display='';const z0=load('cv.zoom',1);if(steps.includes(z0)&&z0!==1){tr.applyConstraints({advanced:[{zoom:z0}]}).catch(()=>{});b.textContent=z0+'×'}
   b.onclick=()=>{const cur=load('cv.zoom',1),i=steps.indexOf(cur);set(steps[(i+1)%steps.length])}}
-function stopCam(){try{NATIVE&&NATIVE.keepAwake&&NATIVE.keepAwake(false)}catch(e){}fastMode=false;clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
+function stopCam(){keepOn('cam',false);fastMode=false;clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
 function camErr(m){const e=$('camerr');e.innerHTML=m;e.style.display='block';$('shoot').style.display='none'}
 async function startCam(fast){
-  try{NATIVE&&NATIVE.keepAwake&&NATIVE.keepAwake(true)}catch(e){}
+  keepOn('cam',true);
   fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastNote='';noCardN=0;unsteadyN=0;$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
@@ -1780,6 +1803,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(stream||$('camv'
 const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
 markOldSamples();
+setTimeout(idxResume,6000);
 $('ver').textContent=VERSION+(NATIVE?' · app'+(NATIVE.version?' '+NATIVE.version():''):'');
 setTab(load('cv.tab','home'));
 renderAll();
