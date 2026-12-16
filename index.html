@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.16</small>
+        <small class="ver" id="ver">v0.0.17</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -245,7 +245,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.16'; // bump on every change
+const VERSION='v0.0.17'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -376,8 +376,11 @@ document.addEventListener('error',e=>{const el=e.target;if(!(el instanceof HTMLI
   noPic()},true);
 
 /* ---------- API ---------- */
-async function dex(path){
-  const r=await fetch(TCGDEX+path);if(r.status===404)return null;if(!r.ok)throw new Error('Card database error '+r.status);return r.json();
+const timeout=(p,ms,what)=>new Promise((res,rej)=>{const t=setTimeout(()=>rej(new Error((what||'step')+' timed out')),ms);Promise.resolve(p).then(v=>{clearTimeout(t);res(v)},e=>{clearTimeout(t);rej(e)})});
+async function dex(path,ms){ // TCGdex, but never wait on it for ever
+  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms||12000);
+  try{const r=await fetch(TCGDEX+path,{signal:ac.signal});if(r.status===404)return null;if(!r.ok)throw new Error('Card database error '+r.status);return await r.json()}
+  catch(e){throw e&&e.name==='AbortError'?new Error('The card database isn’t answering'):e}finally{clearTimeout(t)}
 }
 let setsP=null;
 function sets(){ // id -> {name,total}; cached a week
@@ -491,16 +494,17 @@ const CDN='https://cdn.jsdelivr.net/npm/';
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Could not load '+src.split('/')[4]));document.head.appendChild(s)})}
 let tessP=null,cvP=null,dictP=null;
 function realTess(){
-  if(!tessP)tessP=loadScript(CDN+'tesseract.js@5.1.1/dist/tesseract.min.js').then(()=>Tesseract.createWorker('eng')).catch(e=>{tessP=null;throw e});
+  if(!tessP)tessP=timeout(loadScript(CDN+'tesseract.js@5.1.1/dist/tesseract.min.js').then(()=>Tesseract.createWorker('eng')),45000,'Loading the built-in text reader').catch(e=>{tessP=null;throw e});
   return tessP;
 }
+function tessReset(){const p=tessP;tessP=null;if(p)p.then(w=>w&&w.terminate&&w.terminate()).catch(()=>{})} // a reader that stopped answering is thrown away; the next read starts a fresh one
 /* ---------- Inside the Card Vault Android app: Google's on-device text reader (ML Kit), reached through the app's bridge ---------- */
 const NATIVE=window.CardVaultNative&&typeof window.CardVaultNative.ocr==='function'?window.CardVaultNative:null;let natSeq=0;const natWait={};
 window.__cvNative=(id,json,err)=>{const f=natWait[id];if(!f)return;delete natWait[id];let d=null;try{d=json?JSON.parse(json):null}catch(e){}f(d)};
 function nativeOcr(canvas,maxW){ // → {text, lines:[{t,x0,y0,x1,y1}] (positions 0–1), ms} or null
   return new Promise(res=>{try{const k=Math.min(1,(maxW||1100)/canvas.width);let c=canvas;
       if(k<1){c=document.createElement('canvas');c.width=Math.round(canvas.width*k);c.height=Math.round(canvas.height*k);c.getContext('2d').drawImage(canvas,0,0,c.width,c.height)}
-      const id=++natSeq;natWait[id]=res;setTimeout(()=>{if(natWait[id]){delete natWait[id];res(null)}},8000);
+      const id=++natSeq;natWait[id]=res;setTimeout(()=>{if(natWait[id]){delete natWait[id];res(null)}},5000);
       NATIVE.ocr(id,c.toDataURL('image/jpeg',.88).split(',')[1])}catch(e){res(null)}})}
 async function readCardNative(card,dict,need,opt){ // one read of the whole flattened card: the name is on the top lines, the number on the bottom ones
   const r=await nativeOcr(card,1100);if(!r||!r.lines)return null;
@@ -527,7 +531,7 @@ function loadCV(){
 }
 function loadDict(){ // every card name in TCGdex, cached a week
   if(!dictP)dictP=(async()=>{const c=load('cv.names',null);if(c&&Date.now()-c.t<7*864e5)return c.n;
-    const all=await dex('/cards')||[];const n=[...new Set(all.map(x=>x.name).filter(Boolean))];save('cv.names',{t:Date.now(),n});return n})().catch(e=>{dictP=null;throw e});
+    const all=await dex('/cards',60000)||[];const n=[...new Set(all.map(x=>x.name).filter(Boolean))];save('cv.names',{t:Date.now(),n});return n})().catch(e=>{dictP=null;throw e});
   return dictP;
 }
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
@@ -740,7 +744,9 @@ function thumb(c){const k=Math.min(1,640/c.width),o=document.createElement('canv
 let ocrQ=Promise.resolve();
 function ocr(w,canvas,mode,white,label,quiet){ // one job at a time: live pre-reads and the main scan share one reader
   const job=ocrQ.then(()=>ocr1(w,canvas,mode,white,label,quiet));ocrQ=job.catch(()=>{});return job}
-async function ocr1(w,canvas,mode,white,label,quiet){await w.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:white||''});const t=(await w.recognize(canvas)).data.text||'';
+async function ocr1(w,canvas,mode,white,label,quiet){let t;
+  try{await timeout(w.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:white||''}),50000,'The built-in text reader');t=(await timeout(w.recognize(canvas),20000,'The built-in text reader')).data.text||''}
+  catch(e){if(/timed out/.test(e&&e.message||''))tessReset();throw e}
   if(dbg&&!quiet)dbg.items.push({label:(label||'text')+dbgTag,img:thumb(canvas),text:t.trim()||'(nothing)'});return t}
 function sharpness(c,x=0,y=0,w=c.width,h=c.height){ // variance of the Laplacian on a 500px-wide copy: higher = sharper
   const k=500/w,o=document.createElement('canvas');o.width=500;o.height=Math.max(8,Math.round(h*k));
@@ -808,7 +814,9 @@ async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
   if(!NATIVE)return readCardTess(card,w,dict,st,need,opt);
   st('Reading the card…');const a=await readCardNative(card,dict,need,opt),miss={num:!!need.num&&!(a&&a.num),name:!!need.name&&!(a&&a.name)};
   if(a&&!miss.num&&!miss.name)return a;
-  const b=await readCardTess(card,w,dict,st,miss,opt); // the built-in reader fills in only what the app's reader could not
+  const none={num:null,numText:'',name:null,raw:''};
+  if(opt.noTess)return a||none; // Fast scan in the app never falls back to the slow built-in reader: one sharp photo is far quicker
+  let b=none;try{b=await readCardTess(card,w,dict,st,miss,opt)}catch(e){if(dbg)dbg.notes.push('Built-in reader not available: '+(e&&e.message||e))} // the built-in reader fills in only what the app's reader could not
   return a?{num:a.num||b.num,numText:a.numText+' '+b.numText,name:a.name||b.name,raw:a.raw+' | '+b.raw,native:true}:b}
 async function readCardTess(card,w,dict,st,need={num:true,name:true},opt={}){
   let num=null,numText='',name=null,nameText='';
@@ -817,7 +825,8 @@ async function readCardTess(card,w,dict,st,need={num:true,name:true},opt={}){
     const bands=[[0,.5,.925,.99,'left'],[.5,1,.925,.99,'right'],[0,.55,.88,1,'left wide'],[.45,1,.88,1,'right wide'],[.06,.42,.935,.98,'left tight'],[.06,.42,.855,.9,'left tight higher'],[0,.55,.84,.93,'left higher (card in a case)'],[.45,1,.84,.93,'right higher (card in a case)']];
     let passes=[['0123456789/',false,false,''],['',false,false,' text'],['0123456789/',false,true,' clean'],['',true,true,' clean inverted']];
     const bb=opt.fast?bands.slice(0,2):bands;if(opt.fast)passes=passes.slice(0,2);
-    outer:for(const [wl,inv,bin,pl] of passes)for(const [x0,x1,y0,y1,lab] of bb){
+    const late=()=>opt.deadline&&Date.now()>opt.deadline;
+    outer:for(const [wl,inv,bin,pl] of passes)for(const [x0,x1,y0,y1,lab] of bb){if(late())break outer;
       const t=await ocr(w,region(card,x0,y0,x1,y1,1.6,inv,bin),'11',wl,`Number ${lab}${pl}`,opt.quiet);numText+=' '+t;num=parseNum(t);
       if(num&&wl&&!num.pre&&+num.n===+num.tot){const t2=await ocr(w,region(card,x0,y0,x1,y1,1.6,inv,bin),'11','',`Number ${lab}${pl} (check for letters)`,opt.quiet);numText+=' '+t2;const p2=parseNum(t2);if(p2)num=p2}
       if(num)break outer}}
@@ -826,13 +835,14 @@ async function readCardTess(card,w,dict,st,need={num:true,name:true},opt={}){
       const t=await ocr(w,region(card,0,y0,.82,y1,.8,false,bin),mode,'',`Name ${Math.round(y0*100)}–${Math.round(y1*100)}%${bin?' clean':''}`,opt.quiet);nameText+=' '+t;
       const n=snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break outer2}
     if((!name||name.sim<.75)&&!opt.fast){st('Looking closer…');const t=await ocr(w,region(card,0,0,1,.5,.6,false,false),'3','','Top half (fallback)');const n2=snapName(t,dict);if(n2&&(!name||n2.sim>name.sim))name=n2;nameText+=' '+t.slice(0,60)}}
-  if(!opt.fast&&((need.num&&!num)||(need.name&&(!name||name.sim<.7)))){st('Zooming in on what it can see…');
+  if(!opt.fast&&!(opt.deadline&&Date.now()>opt.deadline)&&((need.num&&!num)||(need.name&&(!name||name.sim<.7)))){st('Zooming in on what it can see…');
     const a=await readAnchors(card,w,dict,{num:need.num&&!num,name:need.name&&(!name||name.sim<.7)},'');
     num=num||a.num;if(a.name&&(!name||a.name.sim>name.sim))name=a.name;numText+=' '+a.numText}
   return {num,numText,name:name&&name.sim>=.7?name:null,raw:(nameText+' |'+numText).replace(/\s+/g,' ').trim()};
 }
-async function readLoose(c,w,dict){ // read the framed area as-is, the way a person would
-  if(NATIVE){const r=await nativeOcr(c,1400);if(r&&r.text){if(dbg)dbg.items.push({label:`Whole frame · app text reader (${r.ms} ms)`,img:thumb(c),text:r.text});const n=snapName(r.text,dict),num=parseNum(r.text);if(n||num)return {num,name:n&&n.sim>=.75?n:null,numText:r.text}}}
+async function readLoose(c,w,dict,opt={}){ // read the framed area as-is, the way a person would
+  if(NATIVE){const r=await nativeOcr(c,1400);if(r&&r.text){if(dbg)dbg.items.push({label:`Whole frame · app text reader (${r.ms} ms)`,img:thumb(c),text:r.text});const n=snapName(r.text,dict),num=parseNum(r.text);if(n||num)return {num,name:n&&n.sim>=.75?n:null,numText:r.text}}
+    if(opt.noTess)return {num:null,name:null,numText:''}}
   let t='';for(const bin of [false,true])t+='\n'+await ocr(w,region(c,0,0,1,1,1,false,bin),'11','',`Whole frame${bin?' clean':''}`);
   const name=snapName(t,dict);return {num:parseNum(t),name:name&&name.sim>=.75?name:null,numText:t};
 }
@@ -1191,7 +1201,9 @@ const idxReady=(async()=>{try{ // move anything saved by older versions, then lo
 async function buildSet(sid,job){ // download one set's pictures (through your Worker) and fingerprint them
   const s=await dex('/sets/'+encodeURIComponent(sid)),list=(s?.cards||[]).filter(c=>c.image&&c.localId!=null),N=list.length;if(!N)return 0;
   const fps=new Array(N);let i=0,ok=0;if(job){job.setName=s.name||sid;job.done=0;job.total=N}
-  await Promise.all([0,1,2,3,4,5].map(async()=>{while(i<N&&!(job&&job.stop)){const j=i++,c=list[j];
+  await Promise.all([0,1,2,3,4,5].map(async wk=>{while(i<N&&!(job&&job.stop)){
+    while(stream&&wk>=2&&!(job&&job.stop))await new Promise(z=>setTimeout(z,500)); // the camera is scanning: download gently so scanning stays quick
+    if(i>=N)break;const j=i++,c=list[j];if(stream)await new Promise(z=>setTimeout(z,80));
     for(let a=0,free=0;a<2&&!fps[j];a++)try{const im=await loadPic(c.image+'/low.webp'),cv=document.createElement('canvas');cv.width=300;cv.height=419;cv.getContext('2d').drawImage(im,0,0,300,419);fps[j]=cardFp(cv);ok++}
       catch(e){if(job&&!job.stop&&free<40&&(document.hidden||navigator.onLine===false||Date.now()-visAt<4000)){free++;a--; // the app was in the background or offline: that is not a missing picture
           do{await new Promise(z=>setTimeout(z,800))}while((document.hidden||navigator.onLine===false)&&!job.stop)}}
@@ -1364,54 +1376,68 @@ function drawOv(q,locked,solid){
   g.setLineDash(solid?[]:[10*d,8*d]);g.lineWidth=(solid?3:2)*d;g.strokeStyle=solid?'rgba(63,209,139,.95)':locked?'rgba(63,209,139,.75)':'rgba(255,255,255,.45)';g.stroke(); // solid green = locked to the card's border
 }
 function grabBackup(q){ // while you hold steady: keep the 3 sharpest recent frames
-  const v=$('vid');if(bgBusy||Date.now()-bgLast<600||!v.videoWidth)return;bgBusy=true;bgLast=Date.now();
+  const v=$('vid'),waiting=fastMode&&fastLast&&!fastClear; // waiting = the card just added is still on top
+  if(bgBusy&&Date.now()-bgLast>4000)bgBusy=false; // a frame that never finished saving must not block every later one
+  if(bgBusy||Date.now()-bgLast<(waiting?1500:600)||!v.videoWidth)return;bgBusy=true;bgLast=Date.now();
   const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
   const xs=q.map(p=>p.x*c.width),ys=q.map(p=>p.y*c.height),x0=Math.max(0,Math.min(...xs)),y0=Math.max(0,Math.min(...ys));
   const sharp=sharpness(c,x0,y0,Math.max(8,Math.min(c.width,Math.max(...xs))-x0),Math.max(8,Math.min(c.height,Math.max(...ys))-y0));
   bgFrames=bgFrames.filter(f=>Date.now()-f.t<(fastMode?8000:10000));
-  if(bgFrames.length>=3&&sharp<=Math.min(...bgFrames.map(f=>f.sharp))){bgBusy=false;return}
+  if(waiting)bgFrames=bgFrames.filter(f=>f.reading); // only the newest look matters: is it still the same card?
+  else if(bgFrames.length>=3&&sharp<=Math.min(...bgFrames.map(f=>f.sharp))){bgBusy=false;return}
   c.toBlob(b=>{bgBusy=false;if(!b||!stream)return;
     bgFrames.push({blob:b,quad:q.map(p=>({...p})),t:Date.now(),sharp});bgFrames.sort((a,b)=>b.sharp-a.sharp);if(bgFrames.length>3)bgFrames.length=3;preRead()},'image/jpeg',.93);
 }
-let preBusy=false,seen=null,snapQ=null,fastQuick=0;
+let preBusy=false,seen=null,snapQ=null,fastQuick=0,preEpoch=0,preAt=0,preStage='',fastWhy='';
+const preMax=()=>NATIVE?25000:75000;
+function preWatch(){ // a read that never comes back must not freeze the scanner: let go of it and carry on with fresh frames
+  if(!preBusy||!fastMode||Date.now()-preAt<(preStage==='getting ready'?70000:preMax()))return;
+  flog(`gave up on a read stuck at “${preStage}” after ${Math.round((Date.now()-preAt)/1000)} s`);
+  preEpoch++;preBusy=false;bgFrames=[];seen=null;fastNote='';fastStuck=true;fastWhy='That read took too long';setTimeout(preRead,50)}
 async function preRead(){ // read the sharpest unread backup while you're still framing, so the answer is ready when you tap
   if(preBusy||!stream)return;const f=bgFrames.find(x=>!x.res&&!x.reading);if(!f)return;
   const best=Math.max(...bgFrames.map(x=>x.sharp));if(f.sharp<best*.7)return;
-  preBusy=true;f.reading=true;
-  try{const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[])]);if(!stream)return;
-    f.P=fastMode?await prepareFast(f.blob,f.quad):await prepare(f.blob,null,f.quad);if(!stream)return;
+  const ep=++preEpoch,alive=()=>ep===preEpoch&&!!stream,stage=x=>{preStage=x},drop=()=>{bgFrames=bgFrames.filter(x=>x!==f)};
+  preBusy=true;preAt=Date.now();f.reading=true;stage('getting ready');
+  try{const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[])]);if(!alive())return;
+    preAt=Date.now(); // the one-time downloads above don't count against this read's time
+    stage('finding the card');f.P=fastMode?await prepareFast(f.blob,f.quad):await prepare(f.blob,null,f.quad);if(!alive())return;
     if(fastMode&&f.P.nq&&f.P.why.includes('locked to'))snapQ={q:f.P.nq,base:f.quad,t:Date.now()};
     f.fp=cardFp(f.P.canvas);
-    if(fastMode&&((fastLast&&!fastClear&&fastLastFp&&fpDist(f.fp,fastLastFp)>85)||(fastTried&&fastReadFp&&fpDist(f.fp,fastReadFp)>85))){newCard();bgFrames=[f]} // a different card is on top now
-    if(fastMode&&fastLast&&!fastClear)return; // still the card we just added
+    if(fastMode&&((fastLast&&!fastClear&&fastLastFp&&fpDist(f.fp,fastLastFp)>85)||(fastTried&&fastReadFp&&fpDist(f.fp,fastReadFp)>85))){flog('new card on top (its picture differs from the last one)');newCard(true);bgFrames=[f]} // a different card is on top now
+    if(fastMode&&fastLast&&!fastClear){drop();return} // still the card we just added: this frame has nothing more to tell
     if(fastMode){const km=knownMatch(f.fp);if(km&&km.sure){f.known=km.k;f.res={num:null,name:null,known:km.k.id};const same=bgFrames.filter(x=>x.known&&x.known.id===km.k.id);
-      if(same.length>=2||km.d<=KNOWN_SURE*.86){fastAccept({id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},f.fp,f.P.canvas);return}}}
+      if(same.length>=2||km.d<=KNOWN_SURE*.86){flog(`memory: ${km.k.name} ${km.k.id} d${Math.round(km.d)}`);fastAccept({id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},f.fp,f.P.canvas);return}}}
     if(fastMode&&!fastTried){const im=idxMatch(f.fp,f.P.era,load('cv.fastSet','')||null); // official pictures of every set you've indexed
       flog(im?`picture: ${im.c.name} ${im.c.id} d${Math.round(im.d)} · next other card ${im.second===Infinity?'–':'d'+Math.round(im.second)}${im.twins.length?` · ${im.twins.length} same-picture printings`:''} · border ${f.P.era||'?'} · ${f.P.why}`:`picture: nothing to compare (${Object.keys(IDX).length} sets indexed) · border ${f.P.era||'?'} · ${f.P.why}`);
       if(im&&im.sure){flog('→ added by picture alone');fastAccept(im.c,f.fp,f.P.canvas);return}
-      if(im&&im.maybe){fastTried=1;fastReadFp=f.fp;fastNote='Checking…';const list=im.list.filter(x=>x.d<=IDX_MAYBE);
-        let r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:false},{fast:true,quiet:true}),pk=idxConfirm(list,r); // the number alone often settles it
-        if(!pk.c&&fastMode){const r2=await readCard(f.P.canvas,w,dict,()=>{},{num:false,name:true},{fast:true,quiet:true});r={num:r.num,name:r2.name};pk=idxConfirm(list,r)}
-        fastNote='';if(!fastMode)return;
-        flog(`quick read: name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'} → ${pk.c?pk.c.name+' '+pk.c.id+(pk.strong?' (name + number agree)':''):pk.opts?'same picture in several sets: pick the printing':'doesn’t fit the picture matches'}`);
+      if(im&&im.maybe){fastTried=1;fastReadFp=f.fp;fastNote='Checking…';stage('quick read');const list=im.list.filter(x=>x.d<=IDX_MAYBE),t0=Date.now();let r={num:null,name:null},pk={};
+        try{if(NATIVE){r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true,noTess:true});pk=idxConfirm(list,r)} // the app's reader gets name and number in one look
+          else{r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:false},{fast:true,quiet:true});pk=idxConfirm(list,r); // the number alone often settles it
+            if(!pk.c&&alive()&&fastMode){const r2=await readCard(f.P.canvas,w,dict,()=>{},{num:false,name:true},{fast:true,quiet:true});r={num:r.num,name:r2.name};pk=idxConfirm(list,r)}}}
+        catch(e){flog('quick read failed: '+(e&&e.message||e))}finally{if(ep===preEpoch)fastNote=''}
+        if(!alive()||!fastMode)return;
+        flog(`quick read (${Date.now()-t0} ms): name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'} → ${pk.c?pk.c.name+' '+pk.c.id+(pk.strong?' (name + number agree)':''):pk.opts?'same picture in several sets: pick the printing':'doesn’t fit the picture matches'}`);
         if(pk.c){if(pk.strong)pk.c._strong=true;fastAccept(pk.c,f.fp,f.P.canvas,!!pk.strong);return}
         if(pk.opts){fastLast='pick:'+pk.name;fastLastFp=f.fp;fastClear=false;fastMoved=false;addPick({name:pk.name,opts:pk.opts});f.res={};return}
         fastTried=0;
-        if(!r.name&&!r.num&&fastQuick<2){fastQuick++;bgFrames=bgFrames.filter(x=>x!==f);return}}} // nothing readable in this frame: try the next frame before the slow, careful read
+        if(!r.name&&!r.num&&fastQuick<2){fastQuick++;drop();return}}} // nothing readable in this frame: try the next frame before the slow, careful read
     if(fastMode){ // one careful read per card, then (if needed) one sharp full-resolution photo
-      if(fastTried>=1){f.res={};return}fastTried=1;fastReadFp=f.fp;fastNote='Reading…';
-      let c=await fastFullRead(f.P,w,dict),src=f;
-      if(!c&&fastMode&&!fastPhotoTried){fastPhotoTried=true;const ph=await fastPhotoRead();if(ph){c=ph.c;src={fp:ph.fp,P:{canvas:ph.canvas}}}}
-      fastNote='';if(!fastMode)return;
-      if(c)fastAccept(c,src.fp,src.P.canvas,true);
+      if(fastTried>=1){f.res={};return}fastTried=1;fastReadFp=f.fp;fastNote='Reading…';let c=null,src=f,err=null;
+      try{if(NATIVE){stage('reading with the app’s reader');const o=await fastNativeRead(f,w,dict,alive,stage);if(o){c=o.c;if(o.fp)src={fp:o.fp,P:{canvas:o.canvas}}}}
+        else{stage('careful read');c=await fastFullRead(f.P,w,dict,alive);
+          if(!c&&alive()&&fastMode&&!fastPhotoTried){fastPhotoTried=true;stage('sharp photo');const ph=await fastPhotoRead(alive);if(ph){c=ph.c;src={fp:ph.fp,P:{canvas:ph.canvas}}}}}}
+      catch(e){err=e;flog('read failed: '+(e&&e.message||e))}finally{if(ep===preEpoch)fastNote=''} // whatever happens, the scanner must not stay on “Reading…”
+      if(!alive()||!fastMode)return;
+      if(c){fastAccept(c,src.fp,src.P.canvas,true);if(src!==f&&fastLast===c.id)fastLastFp=f.fp} // later frames are compared with a frame, not with the photo
       else if(fastOpts){const o=fastOpts;fastOpts=null;fastLast='pick:'+o.name;fastLastFp=f.fp;fastClear=false;fastMoved=false;addPick(o)}
-      else{fastStuck=true;flog('couldn’t tell this card')}
+      else{fastStuck=true;fastWhy=err?(/database|fetch|network|Failed/i.test(err.message||'')?'Can’t reach the card database':'That read failed'):'';if(!err)flog('couldn’t tell this card')}
       f.res={};return}
-    f.res=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true});
+    stage('pre-read');const res=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true,noTess:!!NATIVE});if(!alive())return;f.res=res;
     const done=bgFrames.filter(x=>x.res),nums=done.map(x=>x.res.num&&x.res.num.n+'/'+x.res.num.tot).filter(Boolean),names=done.map(x=>x.res.name&&x.res.name.name).filter(Boolean);
     const top=a=>a.sort((p,q)=>a.filter(v=>v===q).length-a.filter(v=>v===p).length)[0];
     seen={name:top(names.slice()),num:top(nums.slice()),n:done.length};
-  }catch(e){}finally{f.reading=false;preBusy=false;if(stream)setTimeout(preRead,50)}
+  }catch(e){if(fastMode&&ep===preEpoch)flog('a read could not start: '+(e&&e.message||e))}finally{f.reading=false;if(ep===preEpoch){preBusy=false;if(stream)setTimeout(preRead,preStage==='getting ready'?1500:50)}}
 }
 /* ---------- Fast scan ---------- */
 let fastOpts=null,fastMoved=false,bigMoveN=0,fastReadFp=null,fastTried=0,fastStuck=false,fastMode=false,fastLast=null,fastLastFp=null,fastClear=true,noCardN=0,unsteadyN=0,fastBusy=false,fastPhotoTried=false,fastNote='',track=load('cv.track',null),tray=load('cv.tray',[]);const setCards={},fastCache={};
@@ -1451,12 +1477,22 @@ async function fastCheck(){ // two quick reads that agree → tray; still unsure
     if(!c&&!fastPhotoTried&&fastMode){fastPhotoTried=true;const r=await fastPhotoRead();if(r)({c,fp,canvas}=r)}
     if(c&&fastMode)fastAccept(c,fp,canvas,true)}
   catch(e){console.warn('fast scan',e)}finally{fastBusy=false;fastNote=''}}
-function fastAccept(c,fp,canvas,fromRead){if(!fastMode||fastLast===c.id){fastClear=false;if(fp)fastLastFp=fp;return} // never the same card twice in a row (a flickering outline looks like a new card) — doubles: tap + in the tray
-  fastLast=c.id;fastLastFp=fp||null;fastClear=false;fastPhotoTried=true;bgFrames=[];seen=null;{const dd=idxDist(fp,c);flog(`ADDED ${c.name} · ${c.setName} #${c.localId}${dd==null?'':' · its official picture: d'+Math.round(dd)}`)}
+function fastAccept(c,fp,canvas,fromRead){if(!fastMode||fastLast===c.id){fastClear=false;if(fp)fastLastFp=fp;waitRef=null;waitN=0;return} // never the same card twice in a row (a flickering outline looks like a new card) — doubles: tap + in the tray
+  fastLast=c.id;fastLastFp=fp||null;fastClear=false;fastPhotoTried=true;bgFrames=[];seen=null;waitRef=lastThumb&&Date.now()-lastThumbAt<1500?lastThumb:null;waitN=0;waitBoost=0;{const dd=idxDist(fp,c);flog(`ADDED ${c.name} · ${c.setName} #${c.localId}${dd==null?'':' · its official picture: d'+Math.round(dd)}`)}
   const sure=fromRead&&c._strong;delete c._strong;
   if(sure&&lockQ){const q=lockQ.q;track={A:polyArea(q),cx:q.reduce((s,p)=>s+p.x,0)/4,cy:q.reduce((s,p)=>s+p.y,0)/4};save('cv.track',track)} // the next card should be about this size, or a little bigger
   addToTray(c);if(fp&&sure)learn(c,fp,'scan',canvas)} // only cards whose name AND number were read are remembered
-function newCard(){fastQuick=0;fastOpts=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastNote='';if(bgFrames.length){bgFrames=[];seen=null}}
+function newCard(inRead){fastQuick=0;fastOpts=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastWhy='';fastNote='';waitRef=null;waitN=0;if(bgFrames.length){bgFrames=bgFrames.filter(x=>x.reading);seen=null}
+  if(!inRead&&preBusy&&fastMode){preEpoch++;preBusy=false;setTimeout(preRead,50)}} // a read of the previous card is still running: its answer no longer counts
+// What the top card looks like, as a tiny picture: when that changes while we wait, a new card has been dropped on the stack
+let waitRef=null,waitN=0,waitBoost=0,lastThumb=null,lastThumbAt=0;const WAIT_DIFF=10,tcv=document.createElement('canvas');tcv.width=16;tcv.height=22;
+function topThumb(sm,q,cx,cy,k,v){const xs=q.map(p=>(p.x*v.videoWidth-cx)*k),ys=q.map(p=>(p.y*v.videoHeight-cy)*k);let x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const ix=(x1-x0)*.14,iy=(y1-y0)*.1;x0+=ix;x1-=ix;y0+=iy;y1-=iy;if(x1-x0<8||y1-y0<8)return null;
+  const g=tcv.getContext('2d',{willReadFrequently:true});g.drawImage(sm,x0,y0,x1-x0,y1-y0,0,0,16,22);const d=g.getImageData(0,0,16,22).data,o=new Float32Array(1056),m=[0,0,0];
+  for(let i=0;i<352;i++)for(let c=0;c<3;c++){o[i*3+c]=d[i*4+c];m[c]+=d[i*4+c]/352}
+  for(let i=0;i<352;i++)for(let c=0;c<3;c++)o[i*3+c]-=m[c]; // brightness drift is not a new card
+  return o}
+function thumbDiff(a,b){let t=0;for(let i=0;i<1056;i++)t+=Math.abs(a[i]-b[i]);return t/1056}
 function blobCard(cv,sm,inner){let r=null;for(const t of [14,10,20,7]){r=blobCard1(cv,sm,t);if(r)break} // strictest colour difference first: tightest outline
   if(!r||inner)return r;
   let plain=false;try{plain=bandBusy(edgeMap(cv,sm),r.quad)<BAND_MIN}catch(e){}
@@ -1588,33 +1624,56 @@ function pickBoxCard(cands){ // cands in normalized video coords: [{q,ar}]
   // outer → inner: a rectangle with a much smaller card-shaped one inside is the box (or its floor); one whose inner shape is nearly as big is the card itself (inner one = its border/art)
   for(let i=0;i<cands.length;i++){const n=cands[i+1],c=cands[i];if(!n||c.ar<.04||(c.busy!=null?c.busy>RING_BUSY:n.ar/c.ar>=.5))return c}
   return cands[cands.length-1]}
-async function fastPhotoRead(){ // quick reads weren't enough: one full-resolution photo, cropped to just the card
-  const q=lockQ&&lockQ.q,v=$('vid'),tr=stream?.getVideoTracks()[0];if(!q||!tr)return null;
-  fastNote='Taking a sharp photo…';let blob=null,hint=q;
-  try{if('ImageCapture' in window){const ic=new ImageCapture(tr);let opts={};try{const pc=await ic.getPhotoCapabilities();if(pc.imageWidth?.max)opts={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
-      const ph=await ic.takePhoto(opts),b=await createImageBitmap(ph),vA=v.videoWidth/v.videoHeight,pA=b.width/b.height;
-      if((vA>=1)===(pA>=1)){if(pA<vA-.01){const band=(b.width/vA)/b.height;hint=q.map(p=>({x:p.x,y:(1-band)/2+p.y*band}))}else if(pA>vA+.01){const band=(b.height*vA)/b.width;hint=q.map(p=>({x:(1-band)/2+p.x*band,y:p.y}))}blob=ph}
-      b.close?.()}}catch(e){}
-  if(!blob){const f=bgFrames.slice().sort((a,b)=>b.sharp-a.sharp)[0];if(!f)return null;blob=f.blob;hint=f.quad}
-  if(!fastMode)return null;fastNote='Reading the sharp photo…';
+async function takeSharp(){ // one full-resolution photo of what the camera sees (the live outline mapped onto it), or null
+  const q=lockQ&&lockQ.q,v=$('vid'),tr=stream?.getVideoTracks()[0];if(!q||!tr||!('ImageCapture' in window))return null;
+  try{const ic=new ImageCapture(tr);let opts={};try{const pc=await timeout(ic.getPhotoCapabilities(),2500,'The camera');if(pc.imageWidth?.max)opts={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
+    const ph=await timeout(ic.takePhoto(opts),6000,'The photo'),b=await createImageBitmap(ph),vA=v.videoWidth/v.videoHeight,pA=b.width/b.height,size=`${b.width}×${b.height}`;let hint=q,ok=false;
+    if((vA>=1)===(pA>=1)){ok=true;if(pA<vA-.01){const band=(b.width/vA)/b.height;hint=q.map(p=>({x:p.x,y:(1-band)/2+p.y*band}))}else if(pA>vA+.01){const band=(b.height*vA)/b.width;hint=q.map(p=>({x:(1-band)/2+p.x*band,y:p.y}))}}
+    b.close?.();return ok?{blob:ph,hint,size}:null}
+  catch(e){flog('sharp photo failed: '+(e&&e.message||e));return null}}
+async function fastPhotoRead(alive=()=>true){ // quick reads weren't enough: one full-resolution photo, cropped to just the card
+  if(!lockQ||!stream)return null;fastNote='Taking a sharp photo…';
+  let sh=await takeSharp();if(!alive()||!fastMode)return null;
+  if(!sh){const f=bgFrames.slice().sort((a,b)=>b.sharp-a.sharp)[0];if(!f)return null;sh={blob:f.blob,hint:f.quad}}
+  fastNote='Reading the sharp photo…';
   const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[])]);
-  const P=await prepareFast(blob,hint);if(!fastMode)return null;const fp=cardFp(P.canvas),km=knownMatch(fp);
+  const P=await prepareFast(sh.blob,sh.hint);if(!alive()||!fastMode)return null;const fp=cardFp(P.canvas),km=knownMatch(fp);
   if(km&&km.sure)return {c:{id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},fp,canvas:P.canvas};
-  const c=await fastFullRead(P,w,dict);return c?{c,fp,canvas:P.canvas}:null}
-async function fastFullRead(P,w,dict){ // the same careful reading and matching as a normal scan, without the screens
-  dbg={notes:[],items:[]};
-  let r=await readCard(P.canvas,w,dict,()=>{},{num:true,name:true},{quiet:true});if(!fastMode)return null;
-  if((!r.num||!r.name)&&P.frame){const r2=await readLoose(P.frame,w,dict);r={...r,num:r.num||r2.num,name:r.name||r2.name,numText:(r.numText||'')+' '+(r2.numText||'')}}
-  if((!r.num||!r.name)&&fastMode){const r3=await readAnchors(P.canvas,w,dict,{num:!r.num,name:!r.name},'');r={...r,num:r.num||r3.num,name:r.name||r3.name,numText:(r.numText||'')+' '+(r3.numText||'')}}
-  if(!fastMode)return null;seen={name:r.name&&r.name.name,num:r.num&&r.num.n+'/'+r.num.tot,n:1};
-  flog(`careful read: name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'}`);
-  if(!r.name&&!r.num)return null;
+  const c=await fastFullRead(P,w,dict,alive);return c?{c,fp,canvas:P.canvas}:null}
+async function fastResolve(r){ // name and/or number → the one card it must be, or null (several printings wait in fastOpts)
   const strong=c=>{if(c&&r.num&&sameNum(c.localId,r.num.n)&&(!r.name||nameOk(c,r.name.k)))c._strong=true;return c}; // name and number both agree → safe to learn from
   if(load('cv.fastSet',''))return strong(await resolveFast(r.name,r.num)); // set locked: only that set
   const M=await findMatches(r,r.name?[{v:r.name}]:[]);dbg={notes:[],items:[]};
   if(M.best&&M.results[0])return strong({...M.results[0]});
   if(r.name&&M.results.length>1&&M.results.length<=8)fastOpts={name:r.name.name,opts:M.results.slice(0,8)}; // name is clear, printing isn't: let you pick in the tray
   return null}
+async function fastFullRead(P,w,dict,alive=()=>true){ // browsers: the same careful reading and matching as a normal scan, without the screens — but on a time budget
+  dbg={notes:[],items:[]};const t0=Date.now(),dl=t0+15000;
+  let r=await readCard(P.canvas,w,dict,()=>{},{num:true,name:true},{quiet:true,deadline:dl});if(!alive()||!fastMode)return null;
+  if((!r.num||!r.name)&&P.frame&&Date.now()<dl){const r2=await readLoose(P.frame,w,dict);r={...r,num:r.num||r2.num,name:r.name||r2.name,numText:(r.numText||'')+' '+(r2.numText||'')}}
+  if((!r.num||!r.name)&&alive()&&fastMode&&Date.now()<dl){const r3=await readAnchors(P.canvas,w,dict,{num:!r.num,name:!r.name},'');r={...r,num:r.num||r3.num,name:r.name||r3.name,numText:(r.numText||'')+' '+(r3.numText||'')}}
+  if(!alive()||!fastMode)return null;seen={name:r.name&&r.name.name,num:r.num&&r.num.n+'/'+r.num.tot,n:1};
+  flog(`careful read (${((Date.now()-t0)/1000).toFixed(1)} s): name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'}`);
+  if(!r.name&&!r.num)return null;
+  return fastResolve(r)}
+async function fastNativeRead(f,w,dict,alive,stage){ // the app: only the phone's own text reader. The video frame first; print too small for a frame comes from ONE sharp photo
+  dbg={notes:[],items:[]};const nt={quiet:true,noTess:true},t0=Date.now(),txt=r=>`name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'}`,show=r=>{seen={name:r.name&&r.name.name,num:r.num&&r.num.n+'/'+r.num.tot,n:1}};
+  let r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},nt),c=null;if(!alive()||!fastMode)return null;
+  flog(`frame read (${Date.now()-t0} ms): ${txt(r)}`);show(r);
+  if(r.name&&r.num){fastNote='Looking it up…';stage('looking it up');c=await fastResolve(r);if(!alive()||!fastMode)return null;if(c)return {c}}
+  if(fastPhotoTried)return (r.name||r.num)&&!(r.name&&r.num)?(c=await fastResolve(r),c?{c}:null):null;
+  fastPhotoTried=true;fastNote='Taking a sharp photo…';stage('taking a sharp photo');const t1=Date.now(),sh=await takeSharp();if(!alive()||!fastMode)return null;
+  let fp=null,canvas=null;
+  if(sh){fastNote='Reading the sharp photo…';stage('reading the sharp photo');const P=await prepareFast(sh.blob,sh.hint);if(!alive()||!fastMode)return null;
+    const pfp=cardFp(P.canvas),km=knownMatch(pfp);
+    if(km&&km.sure){flog('sharp photo: recognized from memory');return {c:{id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},fp:pfp,canvas:P.canvas}}
+    const r2=await readCard(P.canvas,w,dict,()=>{},{num:true,name:true},nt);if(!alive()||!fastMode)return null;
+    flog(`sharp photo read (${Date.now()-t1} ms · photo ${sh.size}): ${txt(r2)}`);
+    if(r2.num||r2.name){r={...r,num:r2.num||r.num,name:r2.name||r.name};fp=pfp;canvas=P.canvas;show(r)}} // the photo is the sharper look: its reading wins
+  else flog('no sharp photo from this camera — going by the video frame');
+  if(!r.name&&!r.num)return null;
+  fastNote='Looking it up…';stage('looking it up');fastOpts=null;c=await fastResolve(r);if(!alive()||!fastMode)return null;
+  return c?{c,fp,canvas}:null}
 function addPick(o){ // we know the Pokémon but not which printing: it waits in the tray for one tap
   tray.push({tid:uid(),id:'',name:o.name,set:'',number:'',img:o.opts[0].img,qty:1,t:Date.now(),pick:o.opts.map(c=>({id:c.id,name:c.name,setName:c.setName,localId:c.localId,setTotal:c.setTotal,img:c.img}))});saveTray();
   try{navigator.vibrate?.([40,60,40])}catch(e){}
@@ -1671,11 +1730,15 @@ async function liveLoop(){
         if(noCardN>=13)fastMoved=true; // the same card counts again only after the frame was empty ~2s (use + in the tray for doubles on a stack)
         if(noCardN>=8||(((fastLast&&!fastClear)||fastTried)&&!fastNote&&bigMoveN>=3))newCard()}
       if(q)lockQ={q,t:Date.now()};stableN=steady?stableN+1:0;
+      if(fastMode){preWatch();const th=q&&steady?topThumb(sm,q,cx,cy,k,v):null;
+        if(th){lastThumb=th;lastThumbAt=Date.now();
+          if(fastLast&&!fastClear){if(!waitRef)waitRef=th; // the card just added, as it looks on the stack
+            else{const d=thumbDiff(th,waitRef);if(d>WAIT_DIFF){if(++waitN>=2){waitN=0;waitRef=th;bgLast=0}}else waitN=0}}}} // the top of the stack looks different: check a fresh frame right now instead of waiting for the next routine look
       const locked=fastMode&&snapQ&&q&&Date.now()-snapQ.t<5000&&quadDist(snapQ.base,q)<.04;if(!locked&&snapQ&&(!q||Date.now()-snapQ.t>5000))snapQ=null;
       drawOv(locked?snapQ.q:q,steady,locked);
       if(steady&&stableN>=2)grabBackup(q);
       const seenTxt=seen&&(seen.name||seen.num)?` · Seen: ${seen.name||'?'}${seen.num?' '+seen.num:''}`:'';
-      if(fastMode)$('camst').textContent=(idxBuilding&&idxBuilding.total?`${idxBuilding.sync?'Downloading picture index':'Learning set pictures'} ${idxBuilding.done}/${idxBuilding.total} · `:'')+(fastNote?fastNote+seenTxt:fastStuck&&!(fastLast&&!fastClear)?'Couldn’t tell this one — tap the shutter for a full scan, or drop the next card'+seenTxt:!q?(tray.length?'Next card':'Put a card in the frame'):fastLast&&!fastClear?'Added ✓ — drop the next card':`${steady?'Reading…':'Hold steady'}${seenTxt}`);
+      if(fastMode)$('camst').textContent=(preBusy&&preStage==='getting ready'&&Date.now()-preAt>1500?'Getting ready (first-time downloads)… ':'')+(idxBuilding&&idxBuilding.total?`${idxBuilding.sync?'Downloading picture index':'Learning set pictures'} ${idxBuilding.done}/${idxBuilding.total} · `:'')+(fastNote?fastNote+seenTxt:fastStuck&&!(fastLast&&!fastClear)?(fastWhy||'Couldn’t tell this one')+' — tap the shutter for a full scan, or drop the next card'+seenTxt:!q?(tray.length?'Next card':'Put a card in the frame'):fastLast&&!fastClear?'Added ✓ — drop the next card':`${steady?'Reading…':'Hold steady'}${seenTxt}`);
       else $('camst').textContent=(!q?'Fit the card in the frame · avoid glare':steady?`Ready — tap the shutter${bgFrames.length?` · ${bgFrames.length} backup shot${bgFrames.length>1?'s':''}`:''}`:'Card detected — hold steady')+seenTxt;
     }
     liveT=setTimeout(tick,150)};
@@ -1691,7 +1754,9 @@ function stopCam(){keepOn('cam',false);fastMode=false;clearTimeout(liveT);liveHi
 function camErr(m){const e=$('camerr');e.innerHTML=m;e.style.display='block';$('shoot').style.display='none'}
 async function startCam(fast){
   keepOn('cam',true);
-  fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastNote='';noCardN=0;unsteadyN=0;$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
+  fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastWhy='';fastNote='';noCardN=0;unsteadyN=0;
+  preEpoch++;preBusy=false;bgBusy=false;waitRef=null;waitN=0;waitBoost=0;lastThumb=null; // a read left over from the last time the camera was open must not block this one
+$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
   try{
@@ -1701,6 +1766,7 @@ async function startCam(fast){
       await tr.applyConstraints({width:{ideal:c.width?.max||3840},height:{ideal:c.height?.max||2160},...(Object.keys(adv).length?{advanced:[adv]}:{})})}catch(e){}
     $('vid').srcObject=stream;await $('vid').play().catch(()=>{});bgFrames=[];bgLast=0;seen=null;liveLoop();loadTess().catch(()=>{});loadDict().catch(()=>{});
     const ss=tr.getSettings?.()||{};$('camres').textContent=ss.width?` · camera ${ss.width}×${ss.height}`:'';
+    if(fastMode)flog(`— Fast scan started · ${VERSION}${NATIVE?' · app reader':' · built-in reader'} · camera ${ss.width||'?'}×${ss.height||'?'} · ${Object.keys(IDX).length} sets indexed${idxJob?' (index download running)':''} · memory ${Object.keys(known).length}`);
     setupZoom(tr);
   }catch(e){
     camErr(e.name==='NotAllowedError'?'<b>Camera permission is blocked.</b><br>In Chrome: tap the icon left of the address → Permissions → Camera → Allow, then reload. Or use <b>Albums</b>.':e.name==='NotFoundError'?'<b>No camera found.</b> Use <b>Albums</b>.':'<b>Camera error:</b> '+esc(e.message||e.name)+'. Use <b>Albums</b>.');
@@ -1716,7 +1782,7 @@ async function shoot(){
   if(tr&&'ImageCapture' in window){
     try{const ic=new ImageCapture(tr);let opts={};
       try{const pc=await ic.getPhotoCapabilities();if(pc.imageWidth?.max)opts={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
-      const ph=await ic.takePhoto(opts),b=await createImageBitmap(ph),vA=v.videoWidth/v.videoHeight,pA=b.width/b.height;
+      const ph=await timeout(ic.takePhoto(opts),8000,'The photo'),b=await createImageBitmap(ph),vA=v.videoWidth/v.videoHeight,pA=b.width/b.height;
       if((vA>=1)===(pA>=1)){ // same orientation: the preview is a centre crop of the photo
         let mp=p=>p;
         if(pA<vA-.01){const band=(b.width/vA)/b.height;mp=p=>({x:p.x,y:(1-band)/2+p.y*band});guide={...guide,y:(1-band)/2+guide.y*band,h:guide.h*band}}
