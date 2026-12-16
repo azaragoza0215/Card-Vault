@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.12</small>
+        <small class="ver" id="ver">v0.0.13</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -244,7 +244,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.12'; // bump on every change
+const VERSION='v0.0.13'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -467,10 +467,34 @@ function renderResults(best){
 const CDN='https://cdn.jsdelivr.net/npm/';
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Could not load '+src.split('/')[4]));document.head.appendChild(s)})}
 let tessP=null,cvP=null,dictP=null;
-function loadTess(){
+function realTess(){
   if(!tessP)tessP=loadScript(CDN+'tesseract.js@5.1.1/dist/tesseract.min.js').then(()=>Tesseract.createWorker('eng')).catch(e=>{tessP=null;throw e});
   return tessP;
 }
+/* ---------- Inside the Card Vault Android app: Google's on-device text reader (ML Kit), reached through the app's bridge ---------- */
+const NATIVE=window.CardVaultNative&&typeof window.CardVaultNative.ocr==='function'?window.CardVaultNative:null;let natSeq=0;const natWait={};
+window.__cvNative=(id,json,err)=>{const f=natWait[id];if(!f)return;delete natWait[id];let d=null;try{d=json?JSON.parse(json):null}catch(e){}f(d)};
+function nativeOcr(canvas,maxW){ // → {text, lines:[{t,x0,y0,x1,y1}] (positions 0–1), ms} or null
+  return new Promise(res=>{try{const k=Math.min(1,(maxW||1100)/canvas.width);let c=canvas;
+      if(k<1){c=document.createElement('canvas');c.width=Math.round(canvas.width*k);c.height=Math.round(canvas.height*k);c.getContext('2d').drawImage(canvas,0,0,c.width,c.height)}
+      const id=++natSeq;natWait[id]=res;setTimeout(()=>{if(natWait[id]){delete natWait[id];res(null)}},8000);
+      NATIVE.ocr(id,c.toDataURL('image/jpeg',.88).split(',')[1])}catch(e){res(null)}})}
+async function readCardNative(card,dict,need,opt){ // one read of the whole flattened card: the name is on the top lines, the number on the bottom ones
+  const r=await nativeOcr(card,1100);if(!r||!r.lines)return null;
+  const L=r.lines.filter(l=>l.t&&l.y0!=null).map(l=>({t:l.t,x:(l.x0+l.x1)/2,y:(l.y0+l.y1)/2})).sort((a,b)=>a.y-b.y||a.x-b.x);
+  if(dbg&&!(opt&&opt.quiet))dbg.items.push({label:`App text reader (${r.ms} ms)`+dbgTag,img:thumb(card),text:L.map(l=>`${Math.round(l.y*100)}%  ${l.t}`).join('\n')||'(nothing)'});
+  let name=null,num=null;
+  if(need.name)for(const top of [.14,.2,.3]){const t=L.filter(l=>l.y<top).map(l=>l.t).join('\n'),n=t&&snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break}
+  if(need.num){for(const bot of [.88,.8]){for(const l of L.filter(l=>l.y>bot)){num=parseNum(l.t);if(num)break}if(num)break}
+    if(!num)num=parseNum(L.filter(l=>l.y>.8).map(l=>l.t).join(' '))}
+  let more='';const look=async(x0,y0,x1,y1,lab)=>{const c=region(card,x0,y0,x1,y1,1,false,false),b=await nativeOcr(c,1600);if(!b)return '';
+    if(dbg&&!(opt&&opt.quiet))dbg.items.push({label:`App text reader · ${lab} (${b.ms} ms)`+dbgTag,img:thumb(c),text:b.text||'(nothing)'});more+=' '+(b.text||'');return b.text||''};
+  if(need.num&&!num){const t=await look(0,.84,1,1,'bottom strip, closer');for(const l of t.split(/\n+/)){num=parseNum(l);if(num)break}if(!num)num=parseNum(t)} // small print: read the strip again at full size
+  if(need.name&&!(name&&name.sim>=.7)){const t=await look(0,0,1,.16,'top strip, closer'),n=t&&snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n}
+  return {num,numText:(r.text||'')+more,name:name&&name.sim>=.7?name:null,raw:((r.text||'')+more).replace(/\s+/g,' ').trim(),native:true}}
+const lazyTess={async setParameters(...a){return (await realTess()).setParameters(...a)},async recognize(...a){return (await realTess()).recognize(...a)}}; // in the app the built-in reader is only loaded if the native one comes up empty
+function loadTess(){return NATIVE?Promise.resolve(lazyTess):realTess()}
+function copyText(t){if(NATIVE&&NATIVE.copy){try{if(NATIVE.copy(t)!==false)return Promise.resolve()}catch(e){}}return navigator.clipboard.writeText(t)}
 function loadCV(){
   if(!cvP)cvP=loadScript(CDN+'@techstark/opencv-js@4.12.0-release.1/dist/opencv.js').then(async()=>{
     let c=window.cv;if(c&&!c.Mat&&typeof c.then==='function'&&!c.onRuntimeInitialized)c=await new Promise(r=>c.then(m=>{delete m.then;r(m)}));
@@ -757,6 +781,12 @@ async function readAnchors(c,w,dict,need,tag){
   return out;
 }
 async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
+  if(!NATIVE)return readCardTess(card,w,dict,st,need,opt);
+  st('Reading the card…');const a=await readCardNative(card,dict,need,opt),miss={num:!!need.num&&!(a&&a.num),name:!!need.name&&!(a&&a.name)};
+  if(a&&!miss.num&&!miss.name)return a;
+  const b=await readCardTess(card,w,dict,st,miss,opt); // the built-in reader fills in only what the app's reader could not
+  return a?{num:a.num||b.num,numText:a.numText+' '+b.numText,name:a.name||b.name,raw:a.raw+' | '+b.raw,native:true}:b}
+async function readCardTess(card,w,dict,st,need={num:true,name:true},opt={}){
   let num=null,numText='',name=null,nameText='';
   if(need.num){st('Reading number…');
     // tight bands first (number line sits ~93–99% down), plain photo before the black/white clean-up
@@ -778,6 +808,7 @@ async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
   return {num,numText,name:name&&name.sim>=.7?name:null,raw:(nameText+' |'+numText).replace(/\s+/g,' ').trim()};
 }
 async function readLoose(c,w,dict){ // read the framed area as-is, the way a person would
+  if(NATIVE){const r=await nativeOcr(c,1400);if(r&&r.text){if(dbg)dbg.items.push({label:`Whole frame · app text reader (${r.ms} ms)`,img:thumb(c),text:r.text});const n=snapName(r.text,dict),num=parseNum(r.text);if(n||num)return {num,name:n&&n.sim>=.75?n:null,numText:r.text}}}
   let t='';for(const bin of [false,true])t+='\n'+await ocr(w,region(c,0,0,1,1,1,false,bin),'11','',`Whole frame${bin?' clean':''}`);
   const name=snapName(t,dict);return {num:parseNum(t),name:name&&name.sim>=.75?name:null,numText:t};
 }
@@ -1576,9 +1607,10 @@ function setupZoom(tr){ // camera zoom (if the phone allows it) makes far-away c
   const set=z=>{tr.applyConstraints({advanced:[{zoom:z}]}).catch(()=>{});b.textContent=z+'×';save('cv.zoom',z);track=null;save('cv.track',null)};
   b.style.display='';const z0=load('cv.zoom',1);if(steps.includes(z0)&&z0!==1){tr.applyConstraints({advanced:[{zoom:z0}]}).catch(()=>{});b.textContent=z0+'×'}
   b.onclick=()=>{const cur=load('cv.zoom',1),i=steps.indexOf(cur);set(steps[(i+1)%steps.length])}}
-function stopCam(){fastMode=false;clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
+function stopCam(){try{NATIVE&&NATIVE.keepAwake&&NATIVE.keepAwake(false)}catch(e){}fastMode=false;clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
 function camErr(m){const e=$('camerr');e.innerHTML=m;e.style.display='block';$('shoot').style.display='none'}
 async function startCam(fast){
+  try{NATIVE&&NATIVE.keepAwake&&NATIVE.keepAwake(true)}catch(e){}
   fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastNote='';noCardN=0;unsteadyN=0;$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
@@ -1650,8 +1682,8 @@ $('modal').addEventListener('click',e=>{
   const sg=e.target.closest('.seg [data-g]');
   if(sg){document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b===sg));$('gwrap').style.display=sg.dataset.g==='1'?'':'none';renderPbox();lookupGraded();return}
   if(e.target.id==='del'){const i=cards.findIndex(c=>c.uid===draft.uid);if(e.target.dataset.sure){cards.splice(i,1);close();persist();renderAll();toast('Deleted')}else{e.target.dataset.sure=1;e.target.textContent='Tap again to delete'}return}
-  if(e.target.id==='exp'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backup()],{type:'application/json'}));a.download='card-vault-backup-'+today()+'.json';a.click();return}
-  if(e.target.id==='cpy'){navigator.clipboard.writeText(backup()).then(()=>toast('Backup copied')).catch(()=>toast('Copy blocked — use Download'));return}
+  if(e.target.id==='exp'){if(NATIVE&&NATIVE.saveText){let ok=false;try{ok=NATIVE.saveText('card-vault-backup-'+today()+'.json',backup())}catch(x){}toast(ok?'Backup saved to your Downloads folder':'Could not save — use Copy backup');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backup()],{type:'application/json'}));a.download='card-vault-backup-'+today()+'.json';a.click();return}
+  if(e.target.id==='cpy'){copyText(backup()).then(()=>toast('Backup copied')).catch(()=>toast('Copy blocked — use Download'));return}
   if(e.target.id==='pasteGo'){restore($('paste').value);return}
   if(e.target.id==='sample'){const n=loadSample();close();toast(n?`Added ${n} sample card${n>1?'s':''} — refreshing prices…`:'Sample cards are already in your collection');if(n)refresh(true);return}
   if(e.target.id==='vsave'){const v=$('vpass').value.trim();save('cv.vaultPass',v);setCloudMsg(v?'Connecting…':'');settingsView();if(v)cloudSync('first').then(()=>settingsView());return}
@@ -1662,13 +1694,13 @@ $('modal').addEventListener('click',e=>{
   if(e.target.id==='idxBuild')return indexView();
   if(e.target.id==='idxGo'){idxRun();return}
   if(e.target.id==='idxStop'){if(idxJob){idxJob.stop=true;idxJob.msg='Stopping after this set…'}return}
-  if(e.target.id==='flogCopy'){navigator.clipboard.writeText(`Card Vault ${VERSION} fast-scan log · ${Object.keys(IDX).length} sets / ${idxCount()} cards indexed\n`+fastLog.join('\n')).then(()=>toast('Fast-scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
+  if(e.target.id==='flogCopy'){copyText(`Card Vault ${VERSION} fast-scan log · ${Object.keys(IDX).length} sets / ${idxCount()} cards indexed\n`+fastLog.join('\n')).then(()=>toast('Fast-scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
   if(e.target.id==='idxClr'){if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tap again: clears it on every device';return}
     for(const k in IDX)delete IDX[k];idb.clear().catch(()=>{});idxMetaPush(true);return settingsView()}
   if(e.target.dataset.forget){delete known[e.target.dataset.forget];save('cv.known',known);touch('known');return memoryView()}
   if(e.target.id==='learnAll'){e.target.disabled=true;learnCollection(e.target);return}
   if(e.target.id==='notit'&&_rescan){const f=_rescan;_rescan=null;f();return}
-  if(e.target.id==='dbgcopy'){navigator.clipboard.writeText(dbgText()).then(()=>toast('Scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
+  if(e.target.id==='dbgcopy'){copyText(dbgText()).then(()=>toast('Scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
 });
 $('modal').addEventListener('submit',e=>{
   e.preventDefault();
@@ -1686,7 +1718,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(stream||$('camv'
 const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
 if(!cards.length&&!load('cv.seeded',false)){save('cv.seeded',true);loadSample()}
-$('ver').textContent=VERSION;
+$('ver').textContent=VERSION+(NATIVE?' · app'+(NATIVE.version?' '+NATIVE.version():''):'');
 setTab(load('cv.tab','home'));
 renderAll();
 const last=load(K.last,0);if(cards.length&&Date.now()-last>6*3600e3)refresh(true);

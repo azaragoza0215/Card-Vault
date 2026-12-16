@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The signing key never lives in this repo. The GitHub build passes it in from the repo's secrets;
+// without one the app is signed with a throwaway debug key (it installs, but can't update over an older build).
+def ksFile = System.getenv('CV_KEYSTORE')
+def ksPass = System.getenv('CV_KEYSTORE_PASS')
+def signed = ksFile && ksPass && file(ksFile).exists()
+
+android {
+    namespace 'io.github.azaragoza0215.cardvault'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.azaragoza0215.cardvault'
+        minSdk 26
+        targetSdk 34
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer)
+        versionName '1.0.0'
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (signed) {
+                storeFile file(ksFile)
+                storePassword ksPass
+                keyAlias System.getenv('CV_KEY_ALIAS') ?: 'cardvault'
+                keyPassword System.getenv('CV_KEY_PASS') ?: ksPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signed ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // Google's on-device text reader (the Latin model ships inside the app, so it works offline)
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    // keeps every Kotlin library the line above pulls in on one version
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.9.24')
+}

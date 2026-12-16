@@ -1,0 +1,76 @@
+name: Build Android app
+
+# Builds the Card Vault Android app (the android/ folder) and publishes the APK under Releases.
+# Runs when anything in android/ changes, or by hand from the Actions tab ("Run workflow").
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The signing key is a repo secret (Settings > Secrets and variables > Actions): KEYSTORE_B64 + KEYSTORE_PASS.
+      # Without it the build still works, but is signed with a throwaway key that changes every build.
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/cardvault.jks"
+            echo "CV_KEYSTORE=$RUNNER_TEMP/cardvault.jks" >> "$GITHUB_ENV"
+            echo "SIGNED_WITH=your saved signing key" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key saved yet. This build is signed with a throwaway key, so it cannot update over an older install."
+            echo "SIGNED_WITH=a throwaway key (uninstall the old app before installing this one)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          CV_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: bash ./gradlew --no-daemon --stacktrace assembleRelease
+
+      - name: Collect the APK
+        run: |
+          VN=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android/app/build.gradle | head -1)
+          echo "VN=$VN" >> "$GITHUB_ENV"
+          cp android/app/build/outputs/apk/release/app-release.apk CardVault.apk
+          ls -la CardVault.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CardVault-apk
+          path: CardVault.apk
+
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "app-v${VN}-b${GITHUB_RUN_NUMBER}" CardVault.apk \
+            --target "$GITHUB_SHA" \
+            --title "Card Vault app v${VN} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Open CardVault.apk on your Android phone to install. Signed with ${SIGNED_WITH}." \
+            --latest
