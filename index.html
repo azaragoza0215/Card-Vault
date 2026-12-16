@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.13</small>
+        <small class="ver" id="ver">v0.0.14</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -244,7 +244,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.13'; // bump on every change
+const VERSION='v0.0.14'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -292,7 +292,7 @@ function renderList(){
     const tag=c.graded?`<span class="tag">${esc(c.graded.grader)} ${esc(c.graded.grade)}</span>`:`<span class="tag raw">${esc(c.variant?vname(c.variant):'Raw')}</span>`;
     const src=c.manual!=null&&c.manual!==''?' · manual':'';
     return `<button class="row" data-u="${esc(c.uid)}">
-      ${c.img?`<img src="${esc(c.img)}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<div class="ph" data-nopic="${esc(c.uid)}"></div>`}
+      ${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<div class="ph" data-nopic="${esc(c.uid)}"></div>`}
       <div><b>${esc(c.name)}</b><div class="s">${esc(c.set)} · #${esc(c.number)}${c.qty>1?' · ×'+esc(c.qty):''}</div>${tag}</div>
       <div class="p">${money(cval(c))}<div class="s">${u==null?'no price':money(u)+' ea'+src}</div>${d?`<div class="s" style="color:var(--${d>=0?'up':'down'})">${d>=0?'+':'−'}${money(Math.abs(d))}</div>`:''}</div>
     </button>`}).join('');
@@ -322,7 +322,7 @@ function renderChart(){
   const ch=lp.v-pts[0].v;$('chartTitle').textContent=`Value over time · ${ch>=0?'+':'−'}${money(Math.abs(ch))} this ${range==='All'?'period':range}`;
 }
 function renderAll(){renderHead();renderList();renderChart();renderHome();fixPics()}
-function tileHTML(c){return `<button type="button" class="tile" data-u="${esc(c.uid)}">${c.img?`<img src="${esc(c.img)}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<div class="ph" data-nopic="${esc(c.uid)}"></div>`}<b>${esc(c.name)}</b><span class="pv">${money(cval(c))}</span></button>`}
+function tileHTML(c){return `<button type="button" class="tile" data-u="${esc(c.uid)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<div class="ph" data-nopic="${esc(c.uid)}"></div>`}<b>${esc(c.name)}</b><span class="pv">${money(cval(c))}</span></button>`}
 function renderHome(){
   const none='<div class="none">No cards yet — tap the camera below to scan.</div>';
   $('topTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>cval(b)-cval(a)).slice(0,4).map(tileHTML).join(''):none;
@@ -339,18 +339,40 @@ function camMenu(){
   </div>`)}
 /* ---------- Card pictures ---------- */
 const picTried={};
-function proxied(u){return PPT_PROXY+'/img?u='+encodeURIComponent(u)}
+const isDex=u=>/^https:\/\/assets\.tcgdex\.net\//.test(u||'');
+function proxied(u,kept){return PPT_PROXY+'/img?u='+encodeURIComponent(u)+(kept?'&k=1':'')}
+// Picture backup: a permanent copy of each collection card's picture in your cloud save, so a TCGdex outage doesn't blank your cards
+let kept=load('cv.kept',{}),picDown=0,keepBusy=false,keepWait=0,keepNote='',keepT=0;
+const keptKey=u=>u.replace(/^https:\/\/assets\.tcgdex\.net\//,'').replace(/\/low\.webp$/,'');
+const isKept=u=>!!(u&&kept[keptKey(u)]);
+function picSrc(c){return picDown&&Date.now()-picDown<6e5&&isKept(c.img)?proxied(c.img,1):c.img} // TCGdex just failed: go straight to your own copy
+function keepStats(){const have=cards.filter(c=>isDex(c.img));return {n:have.filter(c=>isKept(c.img)).length,of:have.length}}
+function keepLine(){const k=keepStats();return `Picture backup: ${k.n} of ${k.of} card picture${k.of===1?'':'s'} kept in your cloud save${keepNote?' — '+keepNote:''}`}
+function keepSoon(ms){clearTimeout(keepT);keepT=setTimeout(()=>keepPics().catch(()=>{}),ms||5000)}
+async function keepPics(){const pass=load('cv.vaultPass','');if(!pass||keepBusy||Date.now()<keepWait)return;keepBusy=true;let n=0,miss=0;
+  try{for(const c of cards.slice()){if(!isDex(c.img)||isKept(c.img))continue;
+      let r=null;try{r=await fetch(PPT_PROXY+'/pic?u='+encodeURIComponent(c.img),{method:'PUT',headers:{'X-Vault-Pass':pass}})}catch(e){keepWait=Date.now()+3e5;keepNote='offline, will try again';break}
+      if(r.ok){kept[keptKey(c.img)]=1;n++;miss=0;keepNote='';if(n%10===0)save('cv.kept',kept);await new Promise(z=>setTimeout(z,120));continue}
+      if(r.status===502){if(++miss>=3){keepWait=Date.now()+6e5;keepNote='TCGdex pictures are down right now, will try again';break}continue} // one missing picture must not block the rest
+      if(r.status===507){keepWait=Date.now()+36e5;keepNote='daily storage limit reached, continues later'}
+      else{keepWait=Date.now()+864e5;keepNote=r.status===404||r.status===405?'needs Worker v0.0.6 (see Claude’s steps)':r.status===401?'wrong passcode':'not available ('+r.status+')'}
+      break}
+  }finally{keepBusy=false;if(n)save('cv.kept',kept);const e=$('keepstat');if(e)e.textContent=keepLine()}}
 async function picFor(c){ // ask TCGdex for the card's real picture address
   if(!c.id)return null;try{const f=await dex('/cards/'+encodeURIComponent(c.id));if(f&&f.image)return f.image}catch(e){}return null}
 function fixPics(){
   document.querySelectorAll('[data-nopic]').forEach(el=>{const c=cards.find(x=>x.uid===el.dataset.nopic);if(!c||picTried[c.uid])return;picTried[c.uid]=1;
     picFor(c).then(u=>{if(u){c.img=u+'/low.webp';c.imgLarge=u+'/high.webp';save(K.cards,cards);renderList()}})});
 }
-document.addEventListener('error',e=>{const el=e.target;if(!(el instanceof HTMLImageElement)||!el.dataset.pic)return;
-  const c=cards.find(x=>x.uid===el.dataset.pic);if(!c)return;const step=el.dataset.step|0;el.dataset.step=step+1;
-  if(step===0&&/^https:\/\/assets\.tcgdex\.net\//.test(el.src)){el.src=proxied(el.src);return} // try through your Worker
-  if(step<=1&&!picTried[c.uid]){picTried[c.uid]=1;picFor(c).then(u=>{if(u&&u+'/low.webp'!==c.img){c.img=u+'/low.webp';c.imgLarge=u+'/high.webp';save(K.cards,cards);el.dataset.step=0;el.src=c.img}else el.replaceWith(Object.assign(document.createElement('div'),{className:'ph'}))});return}
-  el.replaceWith(Object.assign(document.createElement('div'),{className:'ph'}))},true);
+document.addEventListener('error',e=>{const el=e.target;if(!(el instanceof HTMLImageElement))return;
+  const step=el.dataset.step|0,noPic=()=>{const d=Object.assign(document.createElement('div'),{className:'ph'});if(!el.dataset.pic&&el.closest('#sres'))d.style.cssText='width:100%;height:auto;aspect-ratio:63/88';el.replaceWith(d)};
+  if(step===0&&isDex(el.src)){picDown=Date.now();el.dataset.orig=el.src;el.dataset.step=1;el.src=proxied(el.src,1);return} // straight from TCGdex failed → through your Worker: its cache, or your kept copy
+  if(!el.dataset.orig&&!el.dataset.pic)return; // not a card picture
+  if(step===1&&/\/high\.webp$/.test(el.dataset.orig||'')){el.dataset.step=2;el.src=proxied(el.dataset.orig.replace(/\/high\.webp$/,'/low.webp'),1);return} // no big picture → the small one
+  const c=el.dataset.pic&&cards.find(x=>x.uid===el.dataset.pic);if(!c){noPic();return}
+  el.dataset.step=step+1;
+  if(step<=1&&!picTried[c.uid]){picTried[c.uid]=1;picFor(c).then(u=>{if(u&&u+'/low.webp'!==c.img){c.img=u+'/low.webp';c.imgLarge=u+'/high.webp';save(K.cards,cards);el.dataset.step=0;delete el.dataset.orig;el.src=c.img}else noPic()});return}
+  noPic()},true);
 
 /* ---------- API ---------- */
 async function dex(path){
@@ -1038,6 +1060,7 @@ function settingsView(){
     <div class="srow"><input id="vpass" placeholder="Passcode from your Worker" autocomplete="off" value="${esc(load('cv.vaultPass',''))}"><button type="button" class="btn" id="vsave">${load('cv.vaultPass','')?'Update':'Turn on'}</button></div>
     <p class="note" id="vstat" style="margin:0">${esc(cloudStatus())}</p>
     ${load('cv.vaultPass','')?'<div class="acts2"><button type="button" class="ghost" id="vpush">Save to cloud now</button><button type="button" class="ghost" id="vpull">Load from cloud</button></div>':''}
+    ${load('cv.vaultPass','')?`<p class="note" id="keepstat" style="margin:0">${esc(keepLine())}</p>`:''}
     <p class="note" style="margin:0">Scanner memory: ${Object.keys(known).length} card${Object.keys(known).length===1?'':'s'} learned.</p>
     <p class="note" style="margin:0">Card picture index: ${Object.keys(IDX).length?`${Object.keys(IDX).length} sets · ${idxCount().toLocaleString()} cards — Fast scan recognizes these by picture`:'empty — build it once so Fast scan can recognize cards by picture'}</p>
     <div class="acts2"><button type="button" class="btn" id="idxBuild" style="flex:1 1 auto">${Object.keys(IDX).length?'Add more sets to the index':'Build the picture index'}</button>${Object.keys(IDX).length?'<button type="button" class="danger" id="idxClr">Clear</button>':''}</div>
@@ -1056,7 +1079,7 @@ function backup(){return JSON.stringify({v:1,cards,hist},null,1)}
 /* ---------- Cloud save (your Worker + Cloudflare KV) ---------- */
 let known=load('cv.known',{}); // TCGdex id -> {id,name,localId,setName,setTotal,img,fps:[{a,w,c,src}]}
 const cloudT={main:load('cv.t.main',0),known:load('cv.t.known',0)},pushT={};let cloudMsg=load('cv.cloudMsg','');
-function touch(k){cloudT[k]=Date.now();save('cv.t.'+k,cloudT[k]);if(load('cv.vaultPass','')){clearTimeout(pushT[k]);pushT[k]=setTimeout(()=>cloudPush(k),k==='main'?6000:20000)}}
+function touch(k){cloudT[k]=Date.now();save('cv.t.'+k,cloudT[k]);if(k==='main')keepSoon(8000);if(load('cv.vaultPass','')){clearTimeout(pushT[k]);pushT[k]=setTimeout(()=>cloudPush(k),k==='main'?6000:20000)}}
 function cloudStatus(){return load('cv.vaultPass','')?(cloudMsg||'Not synced yet'):'Off — your cards are saved on this device only'}
 function setCloudMsg(m){cloudMsg=m;save('cv.cloudMsg',m);const e=$('vstat');if(e)e.textContent=m}
 const slim=c=>{const o={};for(const k in c)if(k[0]!=='_')o[k]=c[k];return o};
@@ -1080,7 +1103,7 @@ async function cloudSync(force){if(force!=='pull'&&!load('cv.memReset10',false))
       if(d&&(force==='pull'||force==='first'||(d.t||0)>local||(emptyLocal&&d.t))){applyCloud(k,d);pulled++} // first link on a device: the cloud copy wins
       else if(!d||local>(d.t||0)||force==='push')await vault(k,'PUT',JSON.stringify(blobOf(k)))}
     catch(e){setCloudMsg('Cloud sync failed: '+(e.message||'offline'));return}}
-  setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud');idxSync().catch(()=>{})}
+  setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud');idxSync().catch(()=>{});keepSoon(3000)}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')for(const k of ['main','known'])if(pushT[k]&&cloudT[k]>load('cv.up.'+k,0)){clearTimeout(pushT[k]);cloudPush(k)}});
 
 /* ---------- Scanner memory: picture fingerprints of cards you own or have scanned ---------- */
