@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.14</small>
+        <small class="ver" id="ver">v0.0.15</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -244,7 +244,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.14'; // bump on every change
+const VERSION='v0.0.15'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1072,7 +1072,16 @@ function settingsView(){
     <div class="acts2"><button class="ghost" id="exp">Download backup</button><button class="ghost" id="cpy">Copy backup</button><label class="ghost" style="display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;padding:0 16px;min-height:44px;cursor:pointer;color:var(--ink)">Import file<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
     <textarea id="paste" placeholder="…or paste a backup here"></textarea>
     <button class="ghost" id="pasteGo">Import pasted backup</button>
-    <button class="ghost" id="sample">Load sample cards (12 test cards)</button>
+  </div>
+  <div class="f" style="margin-top:18px">
+    <b>Sample cards</b>
+    <p class="note" style="margin:0">${SAMPLE.length} test cards to try the app with. They count toward your total while they're in your collection.</p>
+    ${sampleCount()?`<button type="button" class="ghost" id="sampleOff">Remove sample cards (${sampleCount()})</button>`:`<button type="button" class="ghost" id="sample">Add sample cards</button>`}
+  </div>
+  <div class="f" style="margin:18px 0 26px">
+    <b>Start over</b>
+    <p class="note" style="margin:0">Removes every card, your value history, the scan tray and what the scanner has learned${load('cv.vaultPass','')?' — on this device and in your cloud save, so your other devices empty the next time they open':''}. A backup file is saved first. ${load('cv.vaultPass','')?'Your cloud passcode and the card picture index stay.':'The card picture index stays.'}</p>
+    <button type="button" class="danger" id="eraseAll" style="width:100%;min-height:44px;border-radius:12px;font-weight:700">Erase all data</button>
   </div>`);
 }
 function backup(){return JSON.stringify({v:1,cards,hist},null,1)}
@@ -1092,7 +1101,7 @@ async function cloudPush(k){if(!load('cv.vaultPass',''))return;
   try{await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,cloudT[k]);setCloudMsg('Saved to cloud '+new Date().toLocaleString())}
   catch(e){setCloudMsg('Cloud save failed: '+(e.message||'offline')+' — will retry')}}
 function applyCloud(k,d){
-  if(k==='main'){cards=d.cards||[];hist=d.hist||{};tray=d.tray||[];save(K.cards,cards);save(K.hist,hist);save('cv.tray',tray);renderAll()}
+  if(k==='main'){cards=d.cards||[];hist=d.hist||{};tray=d.tray||[];markOldSamples();save(K.cards,cards);save(K.hist,hist);save('cv.tray',tray);renderAll()}
   else{known=d.known||{};save('cv.known',known)}
   cloudT[k]=d.t||Date.now();save('cv.t.'+k,cloudT[k]);save('cv.up.'+k,cloudT[k])}
 async function cloudSync(force){if(force!=='pull'&&!load('cv.memReset10',false)){save('cv.memReset10',true);if(Object.keys(known).length){known={};save('cv.known',known);cloudT.known=Date.now();save('cv.t.known',cloudT.known)}} // newer side wins; nothing is lost when one side is empty
@@ -1100,11 +1109,15 @@ async function cloudSync(force){if(force!=='pull'&&!load('cv.memReset10',false))
   for(const k of ['main','known']){
     try{const d=await vault(k,'GET');
       const local=cloudT[k]||0,emptyLocal=k==='main'?!cards.length:!Object.keys(known).length;
-      if(d&&(force==='pull'||force==='first'||(d.t||0)>local||(emptyLocal&&d.t))){applyCloud(k,d);pulled++} // first link on a device: the cloud copy wins
+      if(d&&(force==='pull'||force==='first'||(d.t||0)>local||(emptyLocal&&d.t&&d.t>load('cv.wiped',0)))){applyCloud(k,d);pulled++} // first link on a device: the cloud copy wins
       else if(!d||local>(d.t||0)||force==='push')await vault(k,'PUT',JSON.stringify(blobOf(k)))}
     catch(e){setCloudMsg('Cloud sync failed: '+(e.message||'offline'));return}}
   setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud');idxSync().catch(()=>{});keepSoon(3000)}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')for(const k of ['main','known'])if(pushT[k]&&cloudT[k]>load('cv.up.'+k,0)){clearTimeout(pushT[k]);cloudPush(k)}});
+let syncBusy=false,syncAt=0;
+async function syncNow(){if(syncBusy)return;syncBusy=true;syncAt=Date.now();try{await cloudSync()}catch(e){}finally{syncBusy=false}}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='hidden'){for(const k of ['main','known'])if(pushT[k]&&cloudT[k]>load('cv.up.'+k,0)){clearTimeout(pushT[k]);cloudPush(k)}}
+  else if(Date.now()-syncAt>60000)syncNow()}); // coming back to the app: pick up what another device changed (or erased) before anything is edited here
 
 /* ---------- Scanner memory: picture fingerprints of cards you own or have scanned ---------- */
 function cardFp(c){ // small, light-tolerant picture fingerprint of a flattened card
@@ -1273,7 +1286,7 @@ async function learnCollection(btn){ // fingerprint the official picture of ever
     try{const im=await loadPic(c.imgLarge||c.img.replace('/low.','/high.')),cv=document.createElement('canvas');cv.width=600;cv.height=838;cv.getContext('2d').drawImage(im,0,0,600,838);
       learn({id:c.id,name:c.name,localId:String(c.number||'').split('/')[0],setName:c.set,setTotal:String(c.number||'').split('/')[1],img:c.img},cardFp(cv),'img',cv);n++}catch(e){bad++}}
   if(btn)btn.textContent=`Learned ${n}${bad?` · ${bad} pictures failed (is the Worker updated?)`:''}`;return n}
-// sample collection for testing: [TCGdex id, name, set, number, printing, price shown when added]
+// sample cards to try the app with (never added by themselves any more): [TCGdex id, name, set, number, printing, price shown when added]
 const SAMPLE=[
  ['sv03-027','Charmeleon','Obsidian Flames','027/197','reverse-holofoil',.34],
  ['swsh10-156','Trekking Shoes','Astral Radiance','156/189','reverse-holofoil',.23],
@@ -1291,9 +1304,30 @@ function loadSample(){
   const have=new Set(cards.map(c=>c.id+'|'+c.variant)),t=Date.now();let n=0;
   SAMPLE.forEach(([id,name,set,number,variant,price],i)=>{if(have.has(id+'|'+variant))return;
     const ser=id.startsWith('sv')?'sv':'swsh',sid=id.slice(0,id.lastIndexOf('-')),lid=id.slice(id.lastIndexOf('-')+1),img=`https://assets.tcgdex.net/en/${ser}/${sid}/${lid}`;
-    cards.push({uid:uid(),id,name,set,number,img:img+'/low.webp',imgLarge:img+'/high.webp',variant,qty:1,graded:null,rawPrice:price,gradedPrice:null,manual:null,added:t-i,updated:t});n++});
+    cards.push({uid:uid(),id,name,set,number,img:img+'/low.webp',imgLarge:img+'/high.webp',variant,qty:1,graded:null,rawPrice:price,gradedPrice:null,manual:null,added:t-i,updated:t,sample:true});n++});
   persist();renderAll();return n;
 }
+function markOldSamples(){ // older versions added the samples by themselves, without a flag: they went in 1 ms apart, in this list's order
+  const at=new Map(SAMPLE.map((x,i)=>[x[0],i])),g={};
+  cards.forEach(c=>{if(c.sample||!c.added)return;const i=at.get(c.id);if(i==null)return;(g[c.added+i]=g[c.added+i]||[]).push(c)});
+  let n=0;for(const k in g)if(g[k].length>=3)g[k].forEach(c=>{c.sample=true;n++});if(n)save(K.cards,cards);return n}
+const sampleCount=()=>cards.filter(c=>c.sample).length;
+function removeSamples(){let n=0;
+  cards=cards.filter(c=>{if(!c.sample)return true;n++;if((c.qty||1)>1){c.qty--;delete c.sample;return true}return false}); // you added your own copy on top: only the sample copy goes
+  if(n){persist();renderAll()}return n}
+/* ---------- Erase all data: the collection, value history, scan tray and scanner memory — here and in the cloud save ---------- */
+async function eraseAll(){const n=cards.length,name='card-vault-before-erase-'+today()+'.json';
+  if(n||Object.keys(hist).length)try{ // safety net first: a backup file you can import again
+    if(NATIVE&&NATIVE.saveText)NATIVE.saveText(name,backup());
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backup()],{type:'application/json'}));a.download=name;a.click()}}catch(e){}
+  cards=[];hist={};tray=[];known={};track=null;
+  const t=Date.now();save(K.cards,cards);save(K.hist,hist);save('cv.tray',tray);save('cv.known',known);save('cv.track',null);save('cv.wiped',t);
+  for(const k of ['main','known']){clearTimeout(pushT[k]);cloudT[k]=t;save('cv.t.'+k,t)}
+  renderAll();
+  if(!load('cv.vaultPass',''))return {n,cloud:'off'};
+  try{for(const k of ['main','known']){await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,t)}
+    setCloudMsg('Erased here and in your cloud save '+new Date().toLocaleString());return {n,cloud:'ok'}}
+  catch(e){setCloudMsg('Erased on this device. The cloud copy is erased the next time this device syncs.');for(const k of ['main','known'])pushT[k]=setTimeout(()=>cloudPush(k),20000);return {n,cloud:'later'}}}
 function restore(txt){try{const j=JSON.parse(txt);if(!Array.isArray(j.cards))throw 0;cards=j.cards;hist=j.hist||{};persist();close();renderAll();toast('Imported '+cards.length+' cards')}catch(e){toast('That file isn’t a Card Vault backup')}}
 
 /* ---------- Live camera ---------- */
@@ -1709,6 +1743,11 @@ $('modal').addEventListener('click',e=>{
   if(e.target.id==='cpy'){copyText(backup()).then(()=>toast('Backup copied')).catch(()=>toast('Copy blocked — use Download'));return}
   if(e.target.id==='pasteGo'){restore($('paste').value);return}
   if(e.target.id==='sample'){const n=loadSample();close();toast(n?`Added ${n} sample card${n>1?'s':''} — refreshing prices…`:'Sample cards are already in your collection');if(n)refresh(true);return}
+  if(e.target.id==='sampleOff'){const n=removeSamples();close();toast(`Removed ${n} sample card${n===1?'':'s'}`);return}
+  if(e.target.id==='eraseAll'){const b=e.target;
+    if(!b.dataset.sure){b.dataset.sure=1;b.textContent=cards.length?`Tap again to erase ${cards.length} card${cards.length===1?'':'s'} for good`:'Tap again to erase everything';setTimeout(()=>{if(b.isConnected&&b.dataset.sure==='1'){delete b.dataset.sure;b.textContent='Erase all data'}},6000);return}
+    b.dataset.sure=2;b.disabled=true;b.textContent='Erasing…';
+    eraseAll().then(r=>{close();toast(r.cloud==='later'?'Erased on this device — the cloud copy follows when you’re back online':r.cloud==='ok'?'Erased here and in your cloud save':'All data erased')});return}
   if(e.target.id==='vsave'){const v=$('vpass').value.trim();save('cv.vaultPass',v);setCloudMsg(v?'Connecting…':'');settingsView();if(v)cloudSync('first').then(()=>settingsView());return}
   if(e.target.id==='vpush'){setCloudMsg('Saving…');cloudSync('push');return}
   if(e.target.id==='vpull'){if(e.target.dataset.sure){setCloudMsg('Loading…');cloudSync('pull')}else{e.target.dataset.sure=1;e.target.textContent='Tap again — replaces this device’s data'}return}
@@ -1740,12 +1779,12 @@ $('modal').addEventListener('input',e=>{if((e.target.id==='fq'||e.target.id==='f
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(stream||$('camv').classList.contains('open'))stopCam();else close()}});
 const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
-if(!cards.length&&!load('cv.seeded',false)){save('cv.seeded',true);loadSample()}
+markOldSamples();
 $('ver').textContent=VERSION+(NATIVE?' · app'+(NATIVE.version?' '+NATIVE.version():''):'');
 setTab(load('cv.tab','home'));
 renderAll();
-const last=load(K.last,0);if(cards.length&&Date.now()-last>6*3600e3)refresh(true);
-cloudSync().catch(()=>{});
+// Sync first, then refresh prices: a start-up price refresh on a device that is behind must not make it overwrite the newer cloud copy
+Promise.race([syncNow(),new Promise(r=>setTimeout(r,8000))]).then(()=>{const last=load(K.last,0);if(cards.length&&Date.now()-last>6*3600e3)refresh(true)});
 }
 </script>
 </body>
