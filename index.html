@@ -52,10 +52,10 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.8</small>
+        <small class="ver" id="ver">v0.0.9</small>
       </div>
     </div>
-    <div class="total">
+    <div class="total homeOnly">
       <small>Collection value</small>
       <div class="v" id="totalV">$0.00</div>
       <div class="chips" id="chips"></div>
@@ -71,12 +71,21 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 .ranges button{min-height:36px;padding:0 12px;background:transparent;border:1px solid var(--line);font-size:14px}
 .ranges button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 </style>
-<section class="wrap">
+<section class="wrap homeOnly">
   <div class="chartbox">
     <h2 id="chartTitle">Value over time</h2>
     <svg id="chart" role="img" aria-label="Collection value over time"></svg>
     <div class="ranges" id="ranges"></div>
   </div>
+</section>
+<section class="wrap homeOnly" id="homeLists">
+  <div class="hhead"><h2>Most valuable</h2><button type="button" class="link" data-all="value">See all</button></div>
+  <div class="tiles" id="topTiles"></div>
+  <div class="hhead"><h2>Recently added</h2><button type="button" class="link" data-all="added">See all</button></div>
+  <div class="tiles" id="recentTiles"></div>
+</section>
+<section class="wrap" id="soonView">
+  <div class="empty" style="padding-top:60px"><b>Coming soon</b>Something new is on the way.</div>
 </section>
 
 <style>
@@ -95,9 +104,33 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 .empty{text-align:center;padding:40px 16px;color:var(--mute)}
 .empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
 .credit{font-size:13px;color:var(--mute);margin:12px 2px 0}.credit a,.prices a{color:inherit}
+.homeOnly{}body[data-tab="vault"] .homeOnly,body[data-tab="soon"] .homeOnly{display:none}
+body:not([data-tab="vault"]) #vaultView{display:none}body:not([data-tab="soon"]) #soonView{display:none}
+body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+body:not([data-tab="home"]) .hero{padding-bottom:16px}
+.vhead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:16px}.vhead h2{margin:0;font-size:22px}
+.hhead{display:flex;align-items:baseline;justify-content:space-between;margin:20px 2px 8px}.hhead h2{margin:0;font-size:17px}
+.link{background:transparent;color:var(--red);font-weight:700;min-height:32px;padding:0 4px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:5px 5px 7px;text-align:start;font-weight:400;min-height:0;display:block;color:var(--ink)}
+.tile img,.tile .ph{width:100%;height:auto;aspect-ratio:63/88;border-radius:6px;object-fit:cover;display:block}
+.tile b{font-size:12px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:5px;font-weight:600}
+.tile .pv{font-size:13px;font-weight:800}
+.tiles .none{grid-column:1/-1;color:var(--mute);font-size:14px;padding:10px 2px}
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;padding:4px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(0,0,0,.07)}
+.nav button{background:transparent;color:var(--mute);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:2px;font-size:11px;font-weight:600;min-height:54px;padding:4px 0;border-radius:12px;line-height:1.1}
+.nav button svg{width:24px;height:24px}
+.nav button.on{color:var(--red)}
+.nav .camb .c{width:64px;height:64px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;margin-top:-30px;box-shadow:0 6px 18px rgba(215,38,30,.45);border:5px solid var(--bg)}
+.nav .camb .c svg{width:30px;height:30px}
+.nav .camb{color:var(--ink)}
+.camopts{display:grid;gap:10px}
+.copt{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;text-align:start;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;font-weight:400;min-height:0;color:var(--ink);cursor:pointer}
+.copt>span{font-size:28px;text-align:center}.copt b{display:block;font-size:17px}.copt small{color:var(--mute);font-size:13px;line-height:1.35}
 .fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));border-radius:99px;min-height:56px;padding:0 22px;font-size:17px;font-weight:700;box-shadow:0 8px 24px rgba(215,38,30,.4);z-index:5}
 </style>
-<main class="wrap">
+<main class="wrap" id="vaultView">
+  <div class="vhead"><h2>Card Vault</h2><span class="muted" id="vsum"></span></div>
   <div class="bar">
     <input id="filter" type="search" placeholder="Filter your cards" aria-label="Filter your cards">
     <select id="sort" aria-label="Sort">
@@ -109,9 +142,14 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
   </div>
   <div class="list" id="list"></div>
   <p class="credit" id="credit"></p>
-  <div style="height:90px"></div>
 </main>
-<button class="btn fab" id="addBtn">+ Add card</button>
+<nav class="nav" aria-label="Main">
+  <button type="button" data-tab="home" id="navHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Home</button>
+  <button type="button" data-tab="vault" id="navVault"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="7" y="3" width="12" height="16" rx="2"/><path d="M5 6v13a2 2 0 0 0 2 2h9"/></svg>Card Vault</button>
+  <button type="button" class="camb" id="navCam" aria-label="Scan cards"><span class="c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>Scan</button>
+  <button type="button" id="navSet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</button>
+  <button type="button" data-tab="soon" id="navSoon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>Coming soon</button>
+</nav>
 
 <style>
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;z-index:10}
@@ -119,7 +157,8 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 .sheet{background:var(--bg);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 16px calc(20px + env(safe-area-inset-bottom))}
 @media(min-width:700px){.modal{align-items:center}.sheet{border-radius:20px}}
 .sheet h3{margin:0 0 12px;font-size:20px;display:flex;justify-content:space-between;align-items:center}
-.sheet h3 button{background:transparent;font-size:22px;padding:0 8px}
+.sheet h3{position:sticky;top:-18px;background:var(--bg);z-index:3;padding:8px 0;margin-top:-8px}
+.sheet h3 button{background:var(--line);color:var(--ink);font-size:20px;width:42px;height:42px;min-height:42px;padding:0;border-radius:50%;flex:0 0 auto}
 .res{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:10px;margin-top:12px}
 .res button{background:var(--card);padding:6px;border-radius:12px;border:1px solid var(--line);display:block;text-align:start;font-weight:400;min-height:0}
 .res img{width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:6px;background:var(--line)}
@@ -205,7 +244,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.8'; // bump on every change
+const VERSION='v0.0.9'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -282,7 +321,22 @@ function renderChart(){
   <text x="${W-P.r}" y="11" font-size="12" fill="currentColor" opacity=".6" text-anchor="end">high ${money(mx)}</text>`;
   const ch=lp.v-pts[0].v;$('chartTitle').textContent=`Value over time · ${ch>=0?'+':'−'}${money(Math.abs(ch))} this ${range==='All'?'period':range}`;
 }
-function renderAll(){renderHead();renderList();renderChart();fixPics()}
+function renderAll(){renderHead();renderList();renderChart();renderHome();fixPics()}
+function tileHTML(c){return `<button type="button" class="tile" data-u="${esc(c.uid)}">${c.img?`<img src="${esc(c.img)}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<div class="ph" data-nopic="${esc(c.uid)}"></div>`}<b>${esc(c.name)}</b><span class="pv">${money(cval(c))}</span></button>`}
+function renderHome(){
+  const none='<div class="none">No cards yet — tap the camera below to scan.</div>';
+  $('topTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>cval(b)-cval(a)).slice(0,4).map(tileHTML).join(''):none;
+  $('recentTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,4).map(tileHTML).join(''):'';
+  const n=cards.reduce((s,c)=>s+(c.qty||1),0);$('vsum').textContent=`${n} card${n===1?'':'s'} · ${money(total())}`}
+function setTab(t){document.body.dataset.tab=t;save('cv.tab',t);document.querySelectorAll('.nav [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));window.scrollTo(0,0);if(t==='home')setTimeout(renderChart,0)}
+function camMenu(){
+  open(`<h3>Scan cards<button data-x aria-label="Close">×</button></h3>
+  <div class="camopts">
+    <button type="button" class="copt" id="fast"><span>⚡</span><div><b>Fast scan</b><small>Cards one after another into a tray — best for piles and stacks</small></div></button>
+    <button type="button" class="copt" id="snap"><span>📷</span><div><b>Snapshot</b><small>One card, one photo, then pick from the results</small></div></button>
+    <label class="copt"><span>🖼️</span><div><b>From your photos</b><small>Scan a picture that's already on your phone</small></div><input type="file" id="cam2" accept="image/*" hidden></label>
+    ${tray.length?`<button type="button" class="copt" id="opentray"><span>🗂️</span><div><b>Review tray (${trayCount()})</b><small>Scanned cards waiting to be added</small></div></button>`:''}
+  </div>`)}
 /* ---------- Card pictures ---------- */
 const picTried={};
 function proxied(u){return PPT_PROXY+'/img?u='+encodeURIComponent(u)}
@@ -385,8 +439,10 @@ async function refresh(silent){
 }
 
 /* ---------- Modals ---------- */
-function open(html){$('sheet').innerHTML=html;$('modal').classList.add('open')}
-function close(){$('modal').classList.remove('open');$('sheet').innerHTML=''}
+function open(html){const was=$('modal').classList.contains('open');$('sheet').innerHTML=html;$('modal').classList.add('open');$('sheet').scrollTop=0;if(!was)try{history.pushState({sheet:1},'')}catch(e){}}
+function hideSheet(){$('modal').classList.remove('open');$('sheet').innerHTML=''}
+function close(){if(history.state&&history.state.sheet){history.back()}else hideSheet()} // the phone's back button also closes a sheet
+window.addEventListener('popstate',()=>{if($('modal').classList.contains('open'))hideSheet()});
 let results=[], draft=null;
 
 function addView(){
@@ -941,6 +997,7 @@ async function saveDraft(){
 }
 function settingsView(){
   open(`<h3>Settings<button data-x aria-label="Close">×</button></h3>
+  <button type="button" class="btn" id="manualAdd" style="width:100%;margin-bottom:14px">+ Add a card by name</button>
   <p class="note" style="margin:0 0 14px">Card info, images and raw prices: TCGdex. Graded values: Pokémon Price Tracker, through your Cloudflare Worker.</p>
   <div class="f" style="margin-bottom:18px">
     <b>Cloud save</b>
@@ -1357,18 +1414,21 @@ async function shoot(){
 $('shoot').onclick=shoot;$('camx').onclick=()=>{const f=fastMode;stopCam();if(f&&tray.length)trayView()};
 $('ftray').onclick=()=>{stopCam();trayView()};
 $('fset').onchange=e=>{save('cv.fastSet',e.target.value);bgFrames=[];seen=null;buildIndex(e.target.value)};
-$('cam').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f){stopCam();scan(f)}};
+$('cam').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f){stopCam();if(!$('scanbox'))addView();scan(f)}};
 
 /* ---------- Events ---------- */
-$('addBtn').onclick=addView;
-$('setBtn').onclick=settingsView;
+$('setBtn').onclick=settingsView;$('navSet').onclick=settingsView;$('navCam').onclick=camMenu;
+document.querySelector('.nav').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
+$('homeLists').onclick=e=>{const a=e.target.closest('[data-all]');if(a){$('sort').value=a.dataset.all;renderList();return setTab('vault')}
+  const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
 $('refreshBtn').onclick=()=>refresh(false);
 $('filter').oninput=renderList;$('sort').onchange=renderList;
 $('ranges').onclick=e=>{const b=e.target.closest('[data-r]');if(b){range=b.dataset.r;save('cv.range',range);renderChart()}};
 $('list').onclick=e=>{const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
 $('modal').addEventListener('click',e=>{
   if(e.target.id==='modal'||e.target.closest('[data-x]'))return close();
-  if(e.target.closest('#snap'))return startCam(false);
+  if(e.target.closest('#snap')){close();return startCam(false)}
+  if(e.target.id==='manualAdd')return addView();
   if(e.target.closest('#fast')){close();return startCam(true)}
   if(e.target.id==='opentray')return trayView();
   const tq=e.target.closest('[data-tq]');if(tq){const x=tray.find(t=>t.tid===tq.dataset.tq);if(x){x.qty=(x.qty||1)+ +tq.dataset.d;if(x.qty<1)tray=tray.filter(t=>t!==x);saveTray();trayView()}return}
@@ -1400,6 +1460,7 @@ $('modal').addEventListener('submit',e=>{
   else if(e.target.id==='cform')saveDraft();
 });
 $('modal').addEventListener('change',e=>{
+  if(e.target.id==='cam2'&&e.target.files[0]){const f=e.target.files[0];addView();scan(f);return}
   if(e.target.id==='imp'&&e.target.files[0]){e.target.files[0].text().then(restore)}
   if(e.target.id==='fv'&&draft)renderPbox();
   if((e.target.id==='fgr'||e.target.id==='fgd')&&draft){renderPbox();lookupGraded()}
@@ -1410,6 +1471,7 @@ const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
 if(!cards.length&&!load('cv.seeded',false)){save('cv.seeded',true);loadSample()}
 $('ver').textContent=VERSION;
+setTab(load('cv.tab','home'));
 renderAll();
 const last=load(K.last,0);if(cards.length&&Date.now()-last>6*3600e3)refresh(true);
 cloudSync().catch(()=>{});
