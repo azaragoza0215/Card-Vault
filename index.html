@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.3</small>
+        <small class="ver" id="ver">v0.0.6</small>
       </div>
     </div>
     <div class="total">
@@ -174,6 +174,18 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 .cambar .side input{position:absolute;inset:0;opacity:0;width:100%;height:100%;font-size:100px;min-height:0}
 .shutter{width:76px;height:76px;border-radius:50%;background:#fff;border:6px solid rgba(255,255,255,.4);background-clip:padding-box;padding:0}
 .shutter:active{transform:scale(.94)}
+.fastbar{position:absolute;left:12px;right:12px;top:calc(52px + env(safe-area-inset-top));display:none;gap:8px}
+.camv.fast .fastbar{display:flex}
+.camv.fast #camres{display:none}
+.fastbar select{flex:1;min-width:0;background:rgba(0,0,0,.6);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:10px;min-height:42px;padding:0 8px}
+.fastbar button{background:var(--gold);color:#14161b;border:0;border-radius:10px;padding:0 14px;font-weight:700;min-height:42px;white-space:nowrap}
+.flash{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);background:rgba(17,128,74,.93);color:#fff;padding:12px 18px;border-radius:14px;font-weight:700;opacity:0;transition:opacity .2s;pointer-events:none;text-align:center;max-width:80vw}
+.flash.show{opacity:1}
+.tray{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.trow{display:grid;grid-template-columns:46px 1fr auto;gap:10px;align-items:center;background:var(--bg);border-radius:12px;padding:8px}
+.trow img,.trow .ph{width:46px;aspect-ratio:63/88;border-radius:4px;object-fit:cover}
+.trow .q{display:flex;align-items:center;gap:6px}
+.trow .q button{min-width:34px;min-height:34px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:700}
 .camerr{position:absolute;inset:auto 16px 50%;transform:translateY(50%);background:var(--card);color:var(--ink);border-radius:14px;padding:16px;display:none}
 </style>
 <div class="camv" id="camv" role="dialog" aria-modal="true" aria-label="Snapshot camera">
@@ -181,6 +193,8 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
   <div class="guide"></div>
   <canvas id="ov"></canvas>
   <div class="camtip"><span id="camst">Fit the card in the frame · avoid glare</span><span id="camres"></span></div>
+  <div class="fastbar"><select id="fset" aria-label="Lock to one set"></select><button id="ftray">Tray (0)</button></div>
+  <div class="flash" id="flash"></div>
   <div class="camerr" id="camerr"></div>
   <div class="cambar">
     <label class="side">Albums<input type="file" id="cam" accept="image/*" aria-label="Choose a photo from your albums"></label>
@@ -191,7 +205,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.3'; // bump on every change
+const VERSION='v0.0.6'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -212,7 +226,7 @@ function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('sh
 function unit(c){if(c.manual!=null&&c.manual!=='')return +c.manual;return c.graded?(c.gradedPrice??c.rawPrice??null):(c.rawPrice??null)}
 function cval(c){const u=unit(c);return u==null?0:u*(c.qty||1)}
 function total(){return cards.reduce((s,c)=>s+cval(c),0)}
-function persist(){save(K.cards,cards);hist[today()]=+total().toFixed(2);save(K.hist,hist)}
+function persist(){save(K.cards,cards);hist[today()]=+total().toFixed(2);save(K.hist,hist);touch('main')}
 function prevPoint(){const ds=Object.keys(hist).sort(),t=today();const p=ds.filter(d=>d<t);return p.length?hist[p[p.length-1]]:null}
 
 function renderHead(){
@@ -239,7 +253,7 @@ function renderList(){
     const tag=c.graded?`<span class="tag">${esc(c.graded.grader)} ${esc(c.graded.grade)}</span>`:`<span class="tag raw">${esc(c.variant?vname(c.variant):'Raw')}</span>`;
     const src=c.manual!=null&&c.manual!==''?' · manual':'';
     return `<button class="row" data-u="${esc(c.uid)}">
-      ${c.img?`<img src="${esc(c.img)}" alt="" loading="lazy">`:'<div class="ph"></div>'}
+      ${c.img?`<img src="${esc(c.img)}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<div class="ph" data-nopic="${esc(c.uid)}"></div>`}
       <div><b>${esc(c.name)}</b><div class="s">${esc(c.set)} · #${esc(c.number)}${c.qty>1?' · ×'+esc(c.qty):''}</div>${tag}</div>
       <div class="p">${money(cval(c))}<div class="s">${u==null?'no price':money(u)+' ea'+src}</div>${d?`<div class="s" style="color:var(--${d>=0?'up':'down'})">${d>=0?'+':'−'}${money(Math.abs(d))}</div>`:''}</div>
     </button>`}).join('');
@@ -268,7 +282,21 @@ function renderChart(){
   <text x="${W-P.r}" y="11" font-size="12" fill="currentColor" opacity=".6" text-anchor="end">high ${money(mx)}</text>`;
   const ch=lp.v-pts[0].v;$('chartTitle').textContent=`Value over time · ${ch>=0?'+':'−'}${money(Math.abs(ch))} this ${range==='All'?'period':range}`;
 }
-function renderAll(){renderHead();renderList();renderChart()}
+function renderAll(){renderHead();renderList();renderChart();fixPics()}
+/* ---------- Card pictures ---------- */
+const picTried={};
+function proxied(u){return PPT_PROXY+'/img?u='+encodeURIComponent(u)}
+async function picFor(c){ // ask TCGdex for the card's real picture address
+  if(!c.id)return null;try{const f=await dex('/cards/'+encodeURIComponent(c.id));if(f&&f.image)return f.image}catch(e){}return null}
+function fixPics(){
+  document.querySelectorAll('[data-nopic]').forEach(el=>{const c=cards.find(x=>x.uid===el.dataset.nopic);if(!c||picTried[c.uid])return;picTried[c.uid]=1;
+    picFor(c).then(u=>{if(u){c.img=u+'/low.webp';c.imgLarge=u+'/high.webp';save(K.cards,cards);renderList()}})});
+}
+document.addEventListener('error',e=>{const el=e.target;if(!(el instanceof HTMLImageElement)||!el.dataset.pic)return;
+  const c=cards.find(x=>x.uid===el.dataset.pic);if(!c)return;const step=el.dataset.step|0;el.dataset.step=step+1;
+  if(step===0&&/^https:\/\/assets\.tcgdex\.net\//.test(el.src)){el.src=proxied(el.src);return} // try through your Worker
+  if(step<=1&&!picTried[c.uid]){picTried[c.uid]=1;picFor(c).then(u=>{if(u&&u+'/low.webp'!==c.img){c.img=u+'/low.webp';c.imgLarge=u+'/high.webp';save(K.cards,cards);el.dataset.step=0;el.src=c.img}else el.replaceWith(Object.assign(document.createElement('div'),{className:'ph'}))});return}
+  el.replaceWith(Object.assign(document.createElement('div'),{className:'ph'}))},true);
 
 /* ---------- API ---------- */
 async function dex(path){
@@ -329,9 +357,8 @@ async function gradedPrice(c){ // PokeInvest first, then Pokémon Price Tracker;
     catch(e){const k=codeOf(e);if(k===429){markLimited('ppt');notes.push('Price Tracker: daily limit reached')}else if(k===401||k===403)notes.push('Price Tracker: needs paid plan');else notes.push(k?`Price Tracker: error ${k}`:'Price Tracker: unreachable')}
   return {p:null,why:notes.join(' · ')};
 }
-async function rawFallback(c){ // when TCGdex has no price: Pokémon Price Tracker, then PokeInvest's ungraded median
+async function rawFallback(c){ // when TCGdex has no price: Pokémon Price Tracker only (PokeInvest is kept for graded prices)
   if(!limited('ppt'))try{const b=await pptCard(c,false),m=b&&(b.prices?.market??b.prices?.low);if(m!=null)return {p:+m,src:'ppt'}}catch(e){if(codeOf(e)===429)markLimited('ppt')}
-  if(!limited('pi'))try{const d=await pokeinvest(c),m=d?.ungraded?.median_usd;if(m!=null)return {p:+m,src:'pi'}}catch(e){if(codeOf(e)===429)markLimited('pi')}
   return null;
 }
 
@@ -346,8 +373,8 @@ async function refresh(silent){
     }
     for(const c of cards){
       const prev=unit(c);
-      if(got[c.id]){const pr=pricesOf(got[c.id]);c._prices=pr;const p=rawFrom(pr,c.variant);if(p!=null)c.rawPrice=p;c.tcgId=c.tcgId||tcgIdOf(got[c.id],c.variant)}
-      if(c.rawPrice==null||(!got[c.id]&&c.rawSrc)){const rf=await rawFallback(c);if(rf){c.rawPrice=rf.p;c.rawSrc=rf.src}}
+      if(got[c.id]){const pr=pricesOf(got[c.id]);c._prices=pr;const p=rawFrom(pr,c.variant);if(p!=null)c.rawPrice=p;c.tcgId=c.tcgId||tcgIdOf(got[c.id],c.variant);const im=got[c.id].image;if(im&&c.img!==im+'/low.webp'){c.img=im+'/low.webp';c.imgLarge=im+'/high.webp'}}
+      if(c.rawPrice==null||(!got[c.id]&&c.rawSrc)||c.rawSrc==='pi'){const rf=await rawFallback(c);if(rf){c.rawPrice=rf.p;c.rawSrc=rf.src}}
       if(c.graded&&(c.gradedPrice==null||!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await gradedPrice(c);c.gUpdated=Date.now();if(g.p!=null){c.gradedPrice=g.p;c.gSrc=g.src}else gerr=gerr||g.why}catch(e){gerr='Graded lookup failed'}}
       const now=unit(c);if(prev!=null&&now!=null&&prev!==now)c.prevUnit=prev;
       c.updated=Date.now();
@@ -370,7 +397,8 @@ function addView(){
     <button class="btn">Search</button>
   </form>
   <input id="sset" placeholder="Set or number (optional), e.g. Base or 4" style="margin-top:8px" autocomplete="off">
-  <p class="note" style="margin:6px 0 0">Snapshot tip: card straight on, filling the frame, good light, no glare.</p>
+  <div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="scan" id="fast" style="flex:1">⚡ Fast scan</button>${tray.length?`<button type="button" class="ghost" id="opentray" style="flex:1">Review tray (${trayCount()})</button>`:''}</div>
+  <p class="note" style="margin:6px 0 0">Fast scan: hold cards under the camera one after another — each one it's sure of goes into a tray you review at the end. Snapshot tip: card straight on, filling the frame, good light, no glare.</p>
   <div id="scanbox"></div>
   <div id="sres" class="res"></div>`);
 }
@@ -716,7 +744,8 @@ async function prepare(file,guide,hint){
   const f=await flatten(src,inner,hint);
   return {...f,size,area:`${src.width}×${src.height}`,why:f.why+(f.found?'':inner?' — used the frame instead':' — used the whole photo')};
 }
-async function scan(file,guide,info,hint,extras){
+let lastScan=null,_rescan=null;
+async function scan(file,guide,info,hint,extras,noMemory){
   const box=$('scanbox');const url=URL.createObjectURL(file);dbg={notes:[],items:[]};dbgTag='';
   const show=(head,sub,img,full)=>{box.innerHTML=`<div class="scanprev"><img src="${img||url}" alt="Card as read"><div><b>${head}</b><div class="muted" id="scanst">${sub}</div></div></div>${full?dbgHTML():''}`};
   show('Reading card…','Loading scanner (first time ~15s)');$('sres').innerHTML='';
@@ -726,6 +755,11 @@ async function scan(file,guide,info,hint,extras){
     st('Finding card edges…');const P=await prepare(file,guide,hint);
     dbg.notes.push('Source: '+(info||`photo from albums ${P.size}`));dbg.notes.push(`Area searched: ${P.area}`);dbg.notes.push('Edges: '+P.why);
     flat=P.canvas.toDataURL('image/jpeg',.7);show('Reading card…',P.found?'Card found':'Edges not found — using the frame',flat);
+    const fp0=cardFp(P.canvas),km=noMemory?null:knownMatch(fp0);lastScan={fp:fp0,t:Date.now()};
+    if(km)dbg.notes.push(`Scanner memory: closest ${km.k.name} #${km.k.localId} (distance ${Math.round(km.d)}, next ${km.second===Infinity?'–':Math.round(km.second)})${km.sure?' — recognized':''}`);
+    if(km&&km.sure){const c=km.k;results=[{id:c.id,name:c.name,localId:c.localId,setName:c.setName,setTotal:c.setTotal,img:c.img}];
+      show('Found it — you’ve scanned this before',`${esc(c.name)} · ${esc(c.setName)} #${esc(c.localId)}`,flat,true);renderResults(true);
+      $('sres').insertAdjacentHTML('beforeend','<button type="button" class="ghost" id="notit" style="grid-column:1/-1">Not this card? Read it instead</button>');_rescan=()=>scan(file,guide,info,hint,extras,true);return}
     const shots=[{label:'your photo',sharp:sharpness(P.canvas),P}];
     for(const [i,f] of (extras||[]).entries())shots.push({label:`backup ${i+1}`,sharp:f.sharp||0,f});
     // measure backups on their flattened card so every shot is compared the same way
@@ -890,6 +924,7 @@ function readForm(){
 }
 async function saveDraft(){
   readForm();const isNew=draft._new;delete draft._new;const looked=draft.graded&&draft._gc?.[draft.graded.grader+' '+draft.graded.grade];delete draft._gc;
+  if(isNew&&lastScan&&Date.now()-lastScan.t<15*60e3){learn({id:draft.id,name:draft.name,localId:String(draft.number).split('/')[0],setName:draft.set,setTotal:String(draft.number).split('/')[1],img:draft.img},lastScan.fp,'scan');lastScan=null}
   if(isNew)cards.push(draft);else{const i=cards.findIndex(c=>c.uid===draft.uid);if(i>-1)cards[i]=draft}
   const c=isNew?cards[cards.length-1]:cards.find(x=>x.uid===draft.uid);
   close();persist();renderAll();toast(isNew?'Added':'Saved');
@@ -898,6 +933,14 @@ async function saveDraft(){
 function settingsView(){
   open(`<h3>Settings<button data-x aria-label="Close">×</button></h3>
   <p class="note" style="margin:0 0 14px">Card info, images and raw prices: TCGdex. Graded values: Pokémon Price Tracker, through your Cloudflare Worker.</p>
+  <div class="f" style="margin-bottom:18px">
+    <b>Cloud save</b>
+    <p class="note" style="margin:0">Saves your collection, value history, scan tray and the cards the scanner has learned to your Cloudflare Worker, and loads them on any phone or PC.</p>
+    <div class="srow"><input id="vpass" placeholder="Passcode from your Worker" autocomplete="off" value="${esc(load('cv.vaultPass',''))}"><button type="button" class="btn" id="vsave">${load('cv.vaultPass','')?'Update':'Turn on'}</button></div>
+    <p class="note" id="vstat" style="margin:0">${esc(cloudStatus())}</p>
+    ${load('cv.vaultPass','')?'<div class="acts2"><button type="button" class="ghost" id="vpush">Save to cloud now</button><button type="button" class="ghost" id="vpull">Load from cloud</button></div>':''}
+    <p class="note" style="margin:0">Scanner memory: ${Object.keys(known).length} card${Object.keys(known).length===1?'':'s'} learned. <button type="button" class="ghost" id="learnAll" style="min-height:34px;padding:0 10px">Learn my collection's pictures</button></p>
+  </div>
   <div class="f">
     <b>Backup &amp; move devices</b>
     <p class="note" style="margin:0">Your collection lives in this browser. Export to back it up or move it to your phone.</p>
@@ -908,6 +951,71 @@ function settingsView(){
   </div>`);
 }
 function backup(){return JSON.stringify({v:1,cards,hist},null,1)}
+/* ---------- Cloud save (your Worker + Cloudflare KV) ---------- */
+let known=load('cv.known',{}); // TCGdex id -> {id,name,localId,setName,setTotal,img,fps:[{a,w,c,src}]}
+const cloudT={main:load('cv.t.main',0),known:load('cv.t.known',0)},pushT={};let cloudMsg=load('cv.cloudMsg','');
+function touch(k){cloudT[k]=Date.now();save('cv.t.'+k,cloudT[k]);if(load('cv.vaultPass','')){clearTimeout(pushT[k]);pushT[k]=setTimeout(()=>cloudPush(k),k==='main'?6000:20000)}}
+function cloudStatus(){return load('cv.vaultPass','')?(cloudMsg||'Not synced yet'):'Off — your cards are saved on this device only'}
+function setCloudMsg(m){cloudMsg=m;save('cv.cloudMsg',m);const e=$('vstat');if(e)e.textContent=m}
+const slim=c=>{const o={};for(const k in c)if(k[0]!=='_')o[k]=c[k];return o};
+function blobOf(k){return k==='main'?{v:1,t:cloudT.main,cards:cards.map(slim),hist,tray}:{v:1,t:cloudT.known,known}}
+async function vault(k,method,body){
+  const r=await fetch(PPT_PROXY+'/vault/'+k,{method,headers:{'X-Vault-Pass':load('cv.vaultPass',''),...(body?{'Content-Type':'application/json'}:{})},body,keepalive:!!body&&body.length<60000});
+  if(r.status===401)throw new Error('Wrong passcode');if(r.status===501)throw new Error('Cloud save isn’t set up on the Worker yet (KV binding missing)');
+  if(!r.ok)throw new Error('Cloud error '+r.status);return r.json()}
+async function cloudPush(k){if(!load('cv.vaultPass',''))return;
+  try{await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,cloudT[k]);setCloudMsg('Saved to cloud '+new Date().toLocaleString())}
+  catch(e){setCloudMsg('Cloud save failed: '+(e.message||'offline')+' — will retry')}}
+function applyCloud(k,d){
+  if(k==='main'){cards=d.cards||[];hist=d.hist||{};tray=d.tray||[];save(K.cards,cards);save(K.hist,hist);save('cv.tray',tray);renderAll()}
+  else{known=d.known||{};save('cv.known',known)}
+  cloudT[k]=d.t||Date.now();save('cv.t.'+k,cloudT[k]);save('cv.up.'+k,cloudT[k])}
+async function cloudSync(force){ // newer side wins; nothing is lost when one side is empty
+  if(!load('cv.vaultPass',''))return;let pulled=0;
+  for(const k of ['main','known']){
+    try{const d=await vault(k,'GET');
+      const local=cloudT[k]||0,emptyLocal=k==='main'?!cards.length:!Object.keys(known).length;
+      if(d&&(force==='pull'||force==='first'||(d.t||0)>local||(emptyLocal&&d.t))){applyCloud(k,d);pulled++} // first link on a device: the cloud copy wins
+      else if(!d||local>(d.t||0)||force==='push')await vault(k,'PUT',JSON.stringify(blobOf(k)))}
+    catch(e){setCloudMsg('Cloud sync failed: '+(e.message||'offline'));return}}
+  setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud')}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')for(const k of ['main','known'])if(pushT[k]&&cloudT[k]>load('cv.up.'+k,0)){clearTimeout(pushT[k]);cloudPush(k)}});
+
+/* ---------- Scanner memory: picture fingerprints of cards you own or have scanned ---------- */
+function cardFp(c){ // small, light-tolerant picture fingerprint of a flattened card
+  const grab=(x0,y0,x1,y1,w,h)=>{const m=document.createElement('canvas');m.width=w*8;m.height=h*8;const g=m.getContext('2d');g.imageSmoothingQuality='high';
+    g.drawImage(c,x0*c.width,y0*c.height,(x1-x0)*c.width,(y1-y0)*c.height,0,0,m.width,m.height);
+    const o=document.createElement('canvas');o.width=w;o.height=h;const og=o.getContext('2d',{willReadFrequently:true});og.imageSmoothingQuality='high';og.drawImage(m,0,0,w,h);return og.getImageData(0,0,w,h).data};
+  const lum=(d,i)=>d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
+  const dh=(d,w,h)=>{let b='';for(let y=0;y<h;y++)for(let x=0;x<w-1;x++)b+=lum(d,y*w+x)>lum(d,y*w+x+1)?'1':'0';return b};
+  const vh=(d,w,h)=>{let b='';for(let y=0;y<h-1;y++)for(let x=0;x<w;x++)b+=lum(d,y*w+x)>lum(d,(y+1)*w+x)?'1':'0';return b};
+  const hex=b=>b.match(/.{4}/g).map(x=>parseInt(x,2).toString(16)).join('');
+  const art=grab(.08,.1,.92,.5,9,9),whole=grab(.03,.02,.97,.98,9,9),col=grab(.08,.1,.92,.5,4,4);
+  let mean=0;for(let i=0;i<16;i++)mean+=lum(col,i);mean=mean/16||1;
+  const cc=[];for(let i=0;i<16;i++)for(let k=0;k<3;k++)cc.push(Math.round(col[i*4+k]/mean*100));
+  return {a:hex(dh(art,9,9).slice(0,64)+vh(art,9,9).slice(0,64)),w:hex(dh(whole,9,9).slice(0,64)+vh(whole,9,9).slice(0,64)),c:cc}}
+function fpDist(p,q){
+  const ham=(x,y)=>{let n=0;for(let i=0;i<x.length;i++){let v=parseInt(x[i],16)^parseInt(y[i],16);while(v){n+=v&1;v>>=1}}return n};
+  let cd=0;for(let i=0;i<p.c.length;i++)cd+=Math.abs(p.c[i]-q.c[i]);cd/=p.c.length;
+  return ham(p.a,q.a)+.6*ham(p.w,q.w)+cd*.6}
+function knownMatch(fp){ // best learned card for this picture, if it clearly stands out
+  let best=null,second=Infinity;
+  for(const k of Object.values(known)){let d=Infinity;for(const f of k.fps||[]){const x=fpDist(fp,f)+(f.src==='img'?6:0);if(x<d)d=x}
+    if(!best||d<best.d){if(best)second=Math.min(second,best.d);best={k,d}}else second=Math.min(second,d)}
+  if(!best)return null;best.second=second;best.sure=best.d<=KNOWN_SURE&&second-best.d>=KNOWN_GAP;return best}
+const KNOWN_SURE=70,KNOWN_GAP=18;
+function learn(c,fp,src){ // c: {id,name,localId,setName,setTotal,img}
+  if(!c||!c.id||!fp)return;const k=known[c.id]||(known[c.id]={id:c.id,name:c.name,localId:c.localId,setName:c.setName,setTotal:c.setTotal,img:c.img,fps:[]});
+  k.fps=(k.fps||[]).filter(f=>src!=='img'||f.src!=='img');k.fps.push({...fp,src:src||'scan'});
+  if(k.fps.length>4){const i=k.fps.findIndex(f=>f.src!=='img');k.fps.splice(i<0?0:i,1)}
+  k.seen=Date.now();save('cv.known',known);touch('known')}
+function loadPic(u){return new Promise((res,rej)=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>res(im);im.onerror=()=>rej(new Error('picture'));im.src=proxied(u)})}
+async function learnCollection(btn){ // fingerprint the official picture of every card you own (through your Worker)
+  const todo=cards.filter(c=>c.id&&c.img&&!(known[c.id]?.fps||[]).some(f=>f.src==='img'));let n=0,bad=0;
+  for(const c of todo){if(btn)btn.textContent=`Learning ${n+bad+1}/${todo.length}…`;
+    try{const im=await loadPic(c.imgLarge||c.img.replace('/low.','/high.')),cv=document.createElement('canvas');cv.width=600;cv.height=838;cv.getContext('2d').drawImage(im,0,0,600,838);
+      learn({id:c.id,name:c.name,localId:String(c.number||'').split('/')[0],setName:c.set,setTotal:String(c.number||'').split('/')[1],img:c.img},cardFp(cv),'img');n++}catch(e){bad++}}
+  if(btn)btn.textContent=`Learned ${n}${bad?` · ${bad} pictures failed (is the Worker updated?)`:''}`;return n}
 // sample collection for testing: [TCGdex id, name, set, number, printing, price shown when added]
 const SAMPLE=[
  ['sv03-027','Charmeleon','Obsidian Flames','027/197','reverse-holofoil',.34],
@@ -946,7 +1054,7 @@ function grabBackup(q){ // while you hold steady: keep the 3 sharpest recent fra
   const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
   const xs=q.map(p=>p.x*c.width),ys=q.map(p=>p.y*c.height),x0=Math.max(0,Math.min(...xs)),y0=Math.max(0,Math.min(...ys));
   const sharp=sharpness(c,x0,y0,Math.max(8,Math.min(c.width,Math.max(...xs))-x0),Math.max(8,Math.min(c.height,Math.max(...ys))-y0));
-  bgFrames=bgFrames.filter(f=>Date.now()-f.t<10000);
+  bgFrames=bgFrames.filter(f=>Date.now()-f.t<(fastMode?8000:10000));
   if(bgFrames.length>=3&&sharp<=Math.min(...bgFrames.map(f=>f.sharp))){bgBusy=false;return}
   c.toBlob(b=>{bgBusy=false;if(!b||!stream)return;
     bgFrames.push({blob:b,quad:q.map(p=>({...p})),t:Date.now(),sharp});bgFrames.sort((a,b)=>b.sharp-a.sharp);if(bgFrames.length>3)bgFrames.length=3;preRead()},'image/jpeg',.93);
@@ -958,12 +1066,88 @@ async function preRead(){ // read the sharpest unread backup while you're still 
   preBusy=true;f.reading=true;
   try{const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[])]);if(!stream)return;
     f.P=await prepare(f.blob,null,f.quad);if(!stream)return;
+    f.fp=cardFp(f.P.canvas);
+    if(fastMode){const km=knownMatch(f.fp);if(km&&km.sure){f.known=km.k;f.res={num:null,name:null,known:km.k.id};const same=bgFrames.filter(x=>x.known&&x.known.id===km.k.id);
+      if(same.length>=2||km.d<=KNOWN_SURE*.6){fastAccept({id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},f.fp);return}}}
     f.res=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true});
     const done=bgFrames.filter(x=>x.res),nums=done.map(x=>x.res.num&&x.res.num.n+'/'+x.res.num.tot).filter(Boolean),names=done.map(x=>x.res.name&&x.res.name.name).filter(Boolean);
     const top=a=>a.sort((p,q)=>a.filter(v=>v===q).length-a.filter(v=>v===p).length)[0];
     seen={name:top(names.slice()),num:top(nums.slice()),n:done.length};
+    if(fastMode)fastCheck();
   }catch(e){}finally{f.reading=false;preBusy=false;if(stream)setTimeout(preRead,50)}
 }
+/* ---------- Fast scan ---------- */
+let fastMode=false,fastLast=null,fastClear=true,noCardN=0,fastBusy=false,tray=load('cv.tray',[]);const setCards={},fastCache={};
+const FSUF=/^(ex|v|vmax|vstar|gx|break|lvx|prime|legend|star|δ|radiant|tagteam)?$/;
+const trayCount=()=>tray.reduce((s,x)=>s+(x.qty||1),0);
+function saveTray(){save('cv.tray',tray);touch('main');const b=$('ftray');if(b)b.textContent=`Tray (${trayCount()})`}
+async function setList(id){if(!setCards[id]){const s=await dex('/sets/'+encodeURIComponent(id));setCards[id]=await briefs((s?.cards||[]).map(c=>({...c,id:c.id||id+'-'+c.localId})))}return setCards[id]}
+const nameOk=(c,k)=>{const n=norm(c.name);return n===k||(n.startsWith(k)&&FSUF.test(n.slice(k.length)))};
+async function fillSets(){const sel=$('fset'),cur=load('cv.fastSet','');sel.innerHTML='<option value="">Any set</option>';
+  try{const m=await sets();sel.innerHTML+=Object.entries(m).reverse().map(([id,x])=>`<option value="${esc(id)}" ${id===cur?'selected':''}>${esc(x.name)}${x.total?' ('+x.total+')':''}</option>`).join('')}catch(e){}}
+async function resolveFast(name,num){ // a single, certain card — or null
+  const sid=load('cv.fastSet',''),key=[sid,name&&name.k,num&&num.n,num&&num.tot].join('|');if(key in fastCache)return fastCache[key];
+  let pick=null;
+  if(sid){const list=await setList(sid);
+    const byNum=num?list.filter(c=>sameNum(c.localId,num.n)):[],byName=name?list.filter(c=>nameOk(c,name.k)):[];
+    if(byNum.length===1&&(!name||!byName.length||byName.some(c=>c.id===byNum[0].id)))pick=byNum[0];
+    else if(!num&&byName.length===1)pick=byName[0];
+    else if(byNum.length>1&&name){const both=byNum.filter(c=>nameOk(c,name.k));if(both.length===1)pick=both[0]}}
+  else if(name&&num){
+    const pre=num.pre||'',dg=num.n.slice(pre.length),ids=[dg,dg.padStart(2,'0'),dg.padStart(3,'0')].map(x=>pre+x).filter((x,i,a)=>a.indexOf(x)===i);
+    let all=(await briefs(await dex('/cards?localId=eq:'+encodeURIComponent(ids.join('|'))))).filter(c=>nameOk(c,name.k));
+    if(all.length>1)all=all.filter(c=>String(c.setTotal)===num.tot);
+    if(all.length===1)pick=all[0]}
+  else if(name){const all=(await briefs(await dex('/cards?name=eq:'+encodeURIComponent(name.name)))).filter(c=>nameOk(c,name.k));if(all.length===1)pick=all[0]}
+  fastCache[key]=pick;return pick}
+async function fastCheck(){ // two clear reads that agree → add the card to the tray
+  if(!fastMode||fastBusy)return;const done=bgFrames.filter(x=>x.res);if(done.length<2)return;
+  const tally=(get,key)=>{const m=new Map();for(const f of done){const v=get(f.res);if(!v)continue;const k=key(v),o=m.get(k)||{v,n:0};o.n++;m.set(k,o)}return [...m.values()].sort((a,b)=>b.n-a.n)};
+  const nv=tally(r=>r.num,v=>v.n+'/'+v.tot),mv=tally(r=>r.name,v=>v.k);
+  if((nv[1]&&nv[1].n>=nv[0].n)||(mv[1]&&mv[1].n>=mv[0].n))return; // reads disagree: wait for more
+  let num=nv[0]?.v||null;const name=mv[0]?.v||null;if(!((nv[0]?.n||0)>=2||(mv[0]?.n||0)>=2))return;
+  fastBusy=true;
+  try{let c=await resolveFast(name,num);
+    if(!c&&!num&&fastMode){ // name is settled but the quick reads missed the number: one careful read of the sharpest frame
+      const f=done.slice().sort((a,b)=>b.sharp-a.sharp).find(x=>!x.deep);
+      if(f){f.deep=true;dbg={notes:[],items:[]};const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[])]);
+        let r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:false},{quiet:true});
+        if(!r.num&&fastMode)r=await readAnchors(f.P.canvas,w,dict,{num:true,name:false},'');
+        if(r.num&&fastMode){f.res={...f.res,num:r.num};num=r.num;c=await resolveFast(name,num)}}}
+    if(!c||!fastMode)return;
+    if(fastLast===c.id&&!fastClear)return; // same card still under the camera
+    const sh=done.slice().sort((a,b)=>b.sharp-a.sharp)[0];fastAccept(c,sh&&sh.fp)}
+  catch(e){}finally{fastBusy=false}}
+function fastAccept(c,fp){if(!fastMode||(fastLast===c.id&&!fastClear))return;fastLast=c.id;fastClear=false;bgFrames=[];seen=null;addToTray(c);if(fp)learn(c,fp,'scan')}
+function addToTray(c){
+  const ex=tray.find(x=>x.id===c.id);if(ex)ex.qty=(ex.qty||1)+1;
+  else tray.push({tid:uid(),id:c.id,name:c.name,set:c.setName,number:c.localId+(c.setTotal?'/'+c.setTotal:''),img:c.img,qty:1,t:Date.now()});
+  saveTray();
+  try{navigator.vibrate?.(60)}catch(e){}
+  try{const a=window._ac||(window._ac=new (window.AudioContext||window.webkitAudioContext)()),o=a.createOscillator(),g=a.createGain();o.frequency.value=1320;g.gain.value=.08;o.connect(g).connect(a.destination);o.start();o.stop(a.currentTime+.08)}catch(e){}
+  const f=$('flash');f.innerHTML=`✓ ${esc(c.name)}<br><small>${esc(c.setName)} · #${esc(c.localId)}${ex?' · now ×'+ex.qty:''}</small>`;f.classList.add('show');clearTimeout(f._t);f._t=setTimeout(()=>f.classList.remove('show'),1300);
+  // look up its printing and price in the background
+  const it=tray.find(x=>x.id===c.id);if(it&&it.price===undefined){it.price=null;dex('/cards/'+encodeURIComponent(c.id)).then(fu=>{const pr=pricesOf(fu),v=Object.keys(pr)[0]||(fu?.variants?.holo?'holo':'normal');
+    it.variant=v;it.price=rawFrom(pr,v);it.tcgId=tcgIdOf(fu,v);it.imgLarge=fu?.image?fu.image+'/high.webp':'';saveTray()}).catch(()=>{})}
+}
+function trayView(){
+  const tot=tray.reduce((s,x)=>s+(x.price||0)*(x.qty||1),0);
+  open(`<h3>Scan tray<button data-x aria-label="Close">×</button></h3>
+  ${tray.length?`<p class="muted" style="margin:0">${trayCount()} card${trayCount()>1?'s':''} · about ${money(tot)} raw. Added as Raw in their first printing — you can edit any card later.</p>
+  <div class="tray">${tray.map(x=>`<div class="trow">${x.img?`<img src="${esc(x.img)}" alt="" loading="lazy">`:'<div class="ph"></div>'}<div><b>${esc(x.name)}</b><div class="muted" style="font-size:13px">${esc(x.set)} · #${esc(x.number)}${x.price!=null?' · '+money(x.price):''}</div></div>
+    <div class="q"><button data-tq="${x.tid}" data-d="-1" aria-label="One less">−</button><span>${x.qty||1}</span><button data-tq="${x.tid}" data-d="1" aria-label="One more">+</button></div></div>`).join('')}</div>
+  <div class="acts2" style="margin-top:12px"><button type="button" class="danger" id="trayclr">Clear tray</button><button type="button" class="btn" id="trayadd" style="flex:1 1 auto">Add all to collection</button></div>`:'<p class="muted">The tray is empty.</p>'}
+  <button type="button" class="scan" id="fast" style="width:100%;margin-top:10px">⚡ Keep scanning</button>`)}
+async function trayAdd(){
+  const items=tray.slice();let n=0;
+  for(const x of items){
+    if(x.price===undefined||x.variant===undefined){try{const fu=await dex('/cards/'+encodeURIComponent(x.id)),pr=pricesOf(fu);x.variant=Object.keys(pr)[0]||(fu?.variants?.holo?'holo':'normal');x.price=rawFrom(pr,x.variant);x.tcgId=tcgIdOf(fu,x.variant);x.imgLarge=fu?.image?fu.image+'/high.webp':''}catch(e){x.variant=x.variant||'normal'}}
+    const have=cards.find(c=>c.id===x.id&&c.variant===x.variant&&!c.graded);
+    if(have){have.qty=(have.qty||1)+(x.qty||1);have.updated=Date.now()}
+    else cards.push({uid:uid(),id:x.id,name:x.name,set:x.set,number:x.number,img:x.img,imgLarge:x.imgLarge||x.img,variant:x.variant,tcgId:x.tcgId,qty:x.qty||1,graded:null,rawPrice:x.price??null,gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()});
+    n+=x.qty||1}
+  tray=[];saveTray();persist();close();renderAll();toast(`Added ${n} card${n>1?'s':''} to your collection`);
+  if(cards.some(c=>c.rawPrice==null))refresh(true)}
 async function liveLoop(){
   let cv;try{cv=(await loadCV()).cv}catch(e){return}
   const v=$('vid'),sm=document.createElement('canvas');
@@ -977,19 +1161,22 @@ async function liveLoop(){
       let r=null;try{r=detectQuad(cv,sm,480)}catch(e){} // live preview: plain outline (case check runs on the full-res photo)
       const q=r&&r.area>.1?r.quad.map(p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight})):null;
       liveHist.push(q);if(liveHist.length>3)liveHist.shift();
+      if(fastMode){noCardN=q?0:noCardN+1;if(noCardN>=3){fastClear=true;if(bgFrames.length){bgFrames=[];seen=null}}}
       const steady=q&&liveHist.length===3&&liveHist.every(h=>h&&quadDist(h,q)<.035);
       if(q)lockQ={q,t:Date.now()};stableN=steady?stableN+1:0;
       drawOv(q,steady);
       if(steady&&stableN>=2)grabBackup(q);
       const seenTxt=seen&&(seen.name||seen.num)?` · Seen: ${seen.name||'?'}${seen.num?' '+seen.num:''}`:'';
-      $('camst').textContent=(!q?'Fit the card in the frame · avoid glare':steady?`Ready — tap the shutter${bgFrames.length?` · ${bgFrames.length} backup shot${bgFrames.length>1?'s':''}`:''}`:'Card detected — hold steady')+seenTxt;
+      if(fastMode)$('camst').textContent=!q?(tray.length?'Next card':'Hold a card in the frame'):fastLast&&!fastClear?'Added — swap in the next card':`${steady?'Reading…':'Hold steady'}${seenTxt}`;
+      else $('camst').textContent=(!q?'Fit the card in the frame · avoid glare':steady?`Ready — tap the shutter${bgFrames.length?` · ${bgFrames.length} backup shot${bgFrames.length>1?'s':''}`:''}`:'Card detected — hold steady')+seenTxt;
     }
     liveT=setTimeout(tick,150)};
   tick();
 }
-function stopCam(){clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
+function stopCam(){fastMode=false;clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
 function camErr(m){const e=$('camerr');e.innerHTML=m;e.style.display='block';$('shoot').style.display='none'}
-async function startCam(){
+async function startCam(fast){
+  fastMode=!!fast;fastLast=null;fastClear=true;noCardN=0;$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray()}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
   try{
@@ -1028,9 +1215,11 @@ async function shoot(){
     blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',.95));info+=`used video frame ${v.videoWidth}×${v.videoHeight}`}
   if(hint)info+=' · live outline locked';
   const extras=bgFrames.filter(f=>Date.now()-f.t<10000);bgFrames=[];seen=null;
-  $('shoot').disabled=false;shooting=false;stopCam();if(blob)scan(blob,guide,info,hint,extras);
+  $('shoot').disabled=false;shooting=false;stopCam();if(blob){if(!$('scanbox'))addView();scan(blob,guide,info,hint,extras)}
 }
-$('shoot').onclick=shoot;$('camx').onclick=stopCam;
+$('shoot').onclick=shoot;$('camx').onclick=()=>{const f=fastMode;stopCam();if(f&&tray.length)trayView()};
+$('ftray').onclick=()=>{stopCam();trayView()};
+$('fset').onchange=e=>{save('cv.fastSet',e.target.value);bgFrames=[];seen=null};
 $('cam').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f){stopCam();scan(f)}};
 
 /* ---------- Events ---------- */
@@ -1042,7 +1231,12 @@ $('ranges').onclick=e=>{const b=e.target.closest('[data-r]');if(b){range=b.datas
 $('list').onclick=e=>{const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
 $('modal').addEventListener('click',e=>{
   if(e.target.id==='modal'||e.target.closest('[data-x]'))return close();
-  if(e.target.closest('#snap'))return startCam();
+  if(e.target.closest('#snap'))return startCam(false);
+  if(e.target.closest('#fast')){close();return startCam(true)}
+  if(e.target.id==='opentray')return trayView();
+  const tq=e.target.closest('[data-tq]');if(tq){const x=tray.find(t=>t.tid===tq.dataset.tq);if(x){x.qty=(x.qty||1)+ +tq.dataset.d;if(x.qty<1)tray=tray.filter(t=>t!==x);saveTray();trayView()}return}
+  if(e.target.id==='trayadd'){e.target.disabled=true;e.target.textContent='Adding…';trayAdd();return}
+  if(e.target.id==='trayclr'){if(e.target.dataset.sure){tray=[];saveTray();trayView()}else{e.target.dataset.sure=1;e.target.textContent='Tap again to clear'}return}
   const r=e.target.closest('.res [data-i]');
   if(r){pickCard(results[+r.dataset.i]);return}
   const sg=e.target.closest('.seg [data-g]');
@@ -1052,6 +1246,11 @@ $('modal').addEventListener('click',e=>{
   if(e.target.id==='cpy'){navigator.clipboard.writeText(backup()).then(()=>toast('Backup copied')).catch(()=>toast('Copy blocked — use Download'));return}
   if(e.target.id==='pasteGo'){restore($('paste').value);return}
   if(e.target.id==='sample'){const n=loadSample();close();toast(n?`Added ${n} sample card${n>1?'s':''} — refreshing prices…`:'Sample cards are already in your collection');if(n)refresh(true);return}
+  if(e.target.id==='vsave'){const v=$('vpass').value.trim();save('cv.vaultPass',v);setCloudMsg(v?'Connecting…':'');settingsView();if(v)cloudSync('first').then(()=>settingsView());return}
+  if(e.target.id==='vpush'){setCloudMsg('Saving…');cloudSync('push');return}
+  if(e.target.id==='vpull'){if(e.target.dataset.sure){setCloudMsg('Loading…');cloudSync('pull')}else{e.target.dataset.sure=1;e.target.textContent='Tap again — replaces this device’s data'}return}
+  if(e.target.id==='learnAll'){e.target.disabled=true;learnCollection(e.target);return}
+  if(e.target.id==='notit'&&_rescan){const f=_rescan;_rescan=null;f();return}
   if(e.target.id==='dbgcopy'){navigator.clipboard.writeText(dbgText()).then(()=>toast('Scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
 });
 $('modal').addEventListener('submit',e=>{
@@ -1072,6 +1271,7 @@ if(!cards.length&&!load('cv.seeded',false)){save('cv.seeded',true);loadSample()}
 $('ver').textContent=VERSION;
 renderAll();
 const last=load(K.last,0);if(cards.length&&Date.now()-last>6*3600e3)refresh(true);
+cloudSync().catch(()=>{});
 }
 </script>
 </body>
