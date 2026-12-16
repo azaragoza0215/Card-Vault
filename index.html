@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.10</small>
+        <small class="ver" id="ver">v0.0.12</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -244,7 +244,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.10'; // bump on every change
+const VERSION='v0.0.12'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -492,6 +492,7 @@ function snapName(text,dict){ // the real name is on the top line; skip 'Evolves
   if(lines.length>1){let best=null,i=0;for(const l of lines){const r=snapLine(l,dict);if(r&&r.sim>=.75)return r;if(r){r.sc-=i*.1;if(!best||r.sc>best.sc)best=r}i++}return best}
   return snapLine(text,dict);
 }
+const LABELS=new Set(['resistance','weakness','retreat','ability','basic','trainer','supporter','stadium','energy','pokemon','item','stage','stage1','stage2','illus','weaknessresistance','resistanceretreat','weaknessresistanceretreat']); // printed on every card: never a name by themselves ('resistance' is not "Resistance Gym")
 function snapLine(text,dict){
   // compare names to runs of 1–4 whole OCR words, so short names can't hide inside junk
   const words=text.split(/[^A-Za-zÀ-ÿ0-9'δ]+/).map(norm).filter(Boolean);if(!words.length)return null;
@@ -501,7 +502,7 @@ function snapLine(text,dict){
   for(const name of dict){const k=norm(name),L=k.length;if(L<3)continue;
     let hit=0;for(let i=0;i<L-1;i++)if(bg.has(k.substr(i,2)))hit++;if(hit<(L-1)*.5)continue;
     const tol=L<=4?0:L<=6?1:Math.floor(L*.25);let d=grams.has(k)?0:99;
-    if(d)for(const g of G){if(Math.abs(g.length-L)>tol)continue;const x=lev(k,g);if(x<d)d=x;if(!d)break}
+    if(d)for(const g of G){if(Math.abs(g.length-L)>tol||LABELS.has(g))continue;const x=lev(k,g);if(x<d)d=x;if(!d)break}
     if(d<=tol){const sim=1-d/L,sc=sim+L/100;if(!best||sc>best.sc)best={name,k,sim,sc}}}
   return best;
 }
@@ -701,7 +702,7 @@ function sharpness(c,x=0,y=0,w=c.width,h=c.height){ // variance of the Laplacian
   let s1=0,s2=0,n=0;for(let yy=1;yy<H-1;yy++)for(let xx=1;xx<W-1;xx++){const i=yy*W+xx,v=4*L[i]-L[i-1]-L[i+1]-L[i-W]-L[i+W];s1+=v;s2+=v*v;n++}
   const m=s1/n;return Math.round(s2/n-m*m);
 }
-// ---- text-guided zoom: find words we recognise, then zoom in right next to them ----
+// ---- text-guided zoom: find words we recognize, then zoom in right next to them ----
 function wordsOf(d){if(d.words&&d.words.length)return d.words.map(x=>({t:x.text,b:x.bbox}));const out=[];
   for(const bl of d.blocks||[])for(const pa of bl.paragraphs||[])for(const li of pa.lines||[])for(const x of li.words||[])out.push({t:x.text,b:x.bbox});return out}
 function ocrW(w,canvas,mode,label){const job=ocrQ.then(async()=>{await w.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:''});const d=(await w.recognize(canvas)).data;
@@ -1007,7 +1008,8 @@ function settingsView(){
     <p class="note" id="vstat" style="margin:0">${esc(cloudStatus())}</p>
     ${load('cv.vaultPass','')?'<div class="acts2"><button type="button" class="ghost" id="vpush">Save to cloud now</button><button type="button" class="ghost" id="vpull">Load from cloud</button></div>':''}
     <p class="note" style="margin:0">Scanner memory: ${Object.keys(known).length} card${Object.keys(known).length===1?'':'s'} learned.</p>
-    <p class="note" style="margin:0">Set pictures: ${(()=>{const xs=Object.values(IDX).filter(x=>x&&x.fps);const n=xs.reduce((s,x)=>s+Object.keys(x.fps).length,0);return xs.length?`${xs.length} set${xs.length>1?'s':''} indexed (${n} cards) — cards from these sets are matched by picture`:'none yet — lock a set in Fast scan to index it'})()}${Object.keys(IDX).length?' <button type="button" class="ghost" id="idxClr" style="min-height:30px;padding:0 8px">Clear</button>':''}</p>
+    <p class="note" style="margin:0">Card picture index: ${Object.keys(IDX).length?`${Object.keys(IDX).length} sets · ${idxCount().toLocaleString()} cards — Fast scan recognizes these by picture`:'empty — build it once so Fast scan can recognize cards by picture'}</p>
+    <div class="acts2"><button type="button" class="btn" id="idxBuild" style="flex:1 1 auto">${Object.keys(IDX).length?'Add more sets to the index':'Build the picture index'}</button>${Object.keys(IDX).length?'<button type="button" class="danger" id="idxClr">Clear</button>':''}</div>
     <div class="acts2"><button type="button" class="ghost" id="memView">See what it learned</button><button type="button" class="ghost" id="learnAll">Learn my collection's pictures</button></div>
   </div>
   <div class="f">
@@ -1047,7 +1049,7 @@ async function cloudSync(force){if(force!=='pull'&&!load('cv.memReset10',false))
       if(d&&(force==='pull'||force==='first'||(d.t||0)>local||(emptyLocal&&d.t))){applyCloud(k,d);pulled++} // first link on a device: the cloud copy wins
       else if(!d||local>(d.t||0)||force==='push')await vault(k,'PUT',JSON.stringify(blobOf(k)))}
     catch(e){setCloudMsg('Cloud sync failed: '+(e.message||'offline'));return}}
-  setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud')}
+  setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud');idxSync().catch(()=>{})}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')for(const k of ['main','known'])if(pushT[k]&&cloudT[k]>load('cv.up.'+k,0)){clearTimeout(pushT[k]);cloudPush(k)}});
 
 /* ---------- Scanner memory: picture fingerprints of cards you own or have scanned ---------- */
@@ -1093,29 +1095,123 @@ function learn(c,fp,src,canvas){ // c: {id,name,localId,setName,setTotal,img}
   if(k.fps.length>4){const i=k.fps.findIndex(f=>f.src!=='img');k.fps.splice(i<0?0:i,1)}
   if(canvas&&(src!=='img'||!k.thumb))try{k.thumb=cardThumb(canvas)}catch(e){}
   k.seen=Date.now();save('cv.known',known);touch('known')}
-/* ---------- Set picture index: official pictures of every card in a set, fingerprinted once ---------- */
-const IDX={};let idxBuilding=null;const IDX_SURE=55,IDX_GAP=20,IDX_MAYBE=95;
-for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith('cv.idx.'))IDX[k.slice(7)]=load(k,null)}
-async function buildIndex(sid){
-  if(!sid||(IDX[sid]&&IDX[sid].fps)||idxBuilding)return;
-  idxBuilding={sid,done:0,total:0};
-  try{
-    if(load('cv.vaultPass','')){try{const d=await vault('idx-'+sid,'GET');if(d&&d.fps){IDX[sid]=d;save('cv.idx.'+sid,d);return}}catch(e){}}
-    const list=(await setList(sid)).filter(c=>c.img),out={t:Date.now(),sid,fps:{},cards:{}};idxBuilding.total=list.length;let i=0;
-    await Promise.all([0,1,2,3].map(async()=>{while(i<list.length){const c=list[i++];
-      try{const im=await loadPic(c.img.replace('/high.','/low.')),cv=document.createElement('canvas');cv.width=300;cv.height=419;cv.getContext('2d').drawImage(im,0,0,300,419);
-        const f=cardFp(cv);out.fps[c.id]={a:f.a,w:f.w,c:f.c};out.cards[c.id]={name:c.name,localId:c.localId,setTotal:c.setTotal,setName:c.setName,img:c.img}}catch(e){}
-      idxBuilding.done++}}));
-    const n=Object.keys(out.fps).length;
-    if(n<list.length*.5){toast(`Couldn’t load this set’s pictures (${n}/${list.length}) — is the Worker updated to v0.0.5?`,5000);return}
-    IDX[sid]=out;save('cv.idx.'+sid,out);toast(`Learned ${n} card pictures from ${out.cards[Object.keys(out.cards)[0]]?.setName||'this set'}`);
-    if(load('cv.vaultPass',''))vault('idx-'+sid,'PUT',JSON.stringify(out)).catch(()=>{})}
-  catch(e){}finally{idxBuilding=null}}
-function idxMatch(fp){ // closest official picture across every set indexed so far
-  let best=null,second=Infinity;
-  for(const sid in IDX){const X=IDX[sid];if(!X||!X.fps)continue;
-    for(const id in X.fps){const d=fpDist(fp,X.fps[id]);if(!best||d<best.d){if(best)second=Math.min(second,best.d);best={id,d,c:{id,...X.cards[id]}}}else second=Math.min(second,d)}}
-  if(best){best.second=second;best.sure=best.d<=IDX_SURE&&second-best.d>=IDX_GAP;best.maybe=best.d<=IDX_MAYBE&&second-best.d>=8}return best}
+/* ---------- Card picture index: the official picture of every card in the sets you've indexed, fingerprinted once ---------- */
+const IDX={};let idxBuilding=null,idxJob=null;const IDX_SURE=55,IDX_GAP=20,IDX_MAYBE=105,IDX_ERA=6;
+const idb={db:null, // the index is too big for the browser's simple storage, so it lives in IndexedDB
+  open(){return this.db||(this.db=new Promise((res,rej)=>{const r=indexedDB.open('cardvault',1);r.onupgradeneeded=()=>r.result.createObjectStore('idx');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
+  async tx(mode,fn){const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction('idx',mode),rq=fn(t.objectStore('idx'));t.oncomplete=()=>res(rq&&rq.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
+  set(k,v){return this.tx('readwrite',s=>s.put(v,k))},all(){return this.tx('readonly',s=>s.getAll())},clear(){return this.tx('readwrite',s=>s.clear())}};
+const POP=new Uint8Array(256);for(let i=1;i<256;i++)POP[i]=POP[i>>1]+(i&1);
+const hex2=v=>(v<16?'0':'')+v.toString(16),unhex=(h,out)=>{for(let i=0;i<out.length;i++)out[i]=parseInt(h.substr(i*2,2),16)||0;return out};
+const fpC=c=>c.map(v=>hex2(Math.max(0,Math.min(255,v|0)))).join('');
+function idxFromOld(d){ // v0.0.8–v0.0.11 format → compact format
+  const ids=Object.keys(d.fps||{}),c0=d.cards[ids[0]]||{},rec={v:2,sid:d.sid,name:c0.setName||d.sid,total:c0.setTotal,date:'',serie:'',base:'',t:d.t||Date.now(),l:[],n:[],a:'',w:'',c:'',im:{}};
+  ids.forEach((id,i)=>{const f=d.fps[id],c=d.cards[id]||{};rec.l.push(c.localId||id.slice(id.lastIndexOf('-')+1));rec.n.push(c.name||'');rec.a+=f.a;rec.w+=f.w;rec.c+=fpC(f.c);if(c.img)rec.im[i]=c.img});return rec}
+function idxLoad(rec){ // stored record → fast arrays in memory
+  if(rec&&rec.fps)rec=idxFromOld(rec);if(!rec||!rec.sid||!rec.l||!rec.l.length)return null;
+  const N=rec.l.length;IDX[rec.sid]={sid:rec.sid,name:rec.name,total:rec.total,date:rec.date,serie:rec.serie,base:rec.base,t:rec.t,l:rec.l,n:rec.n,im:rec.im||{},N,
+    A:unhex(rec.a,new Uint8Array(N*16)),W:unhex(rec.w,new Uint8Array(N*16)),C:unhex(rec.c,new Uint8Array(N*48)),
+    era:rec.serie==='sv'||(rec.date&&rec.date>='2023-03-01')?'g':rec.date?'y':null}; // grey borders started with Scarlet & Violet (March 2023)
+  return rec}
+const idxCount=()=>Object.values(IDX).reduce((s,x)=>s+x.N,0);
+function idxCard(sid,i){const X=IDX[sid];return {id:sid+'-'+X.l[i],name:X.n[i],localId:X.l[i],setId:sid,setName:X.name,setTotal:X.total,img:X.im[i]||(X.base?X.base+'/'+X.l[i]+'/low.webp':'')}}
+const idxReady=(async()=>{try{ // move anything saved by older versions, then load the index
+    for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.startsWith('cv.idx.')){const d=load(k,null);localStorage.removeItem(k);if(d&&d.fps){const rec=idxFromOld(d);if(rec.l.length)await idb.set(rec.sid,rec)}}}
+    for(const rec of await idb.all()||[])idxLoad(rec)}catch(e){}})();
+async function buildSet(sid,job){ // download one set's pictures (through your Worker) and fingerprint them
+  const s=await dex('/sets/'+encodeURIComponent(sid)),list=(s?.cards||[]).filter(c=>c.image&&c.localId!=null),N=list.length;if(!N)return 0;
+  const fps=new Array(N);let i=0,ok=0;if(job){job.setName=s.name||sid;job.done=0;job.total=N}
+  await Promise.all([0,1,2,3,4,5].map(async()=>{while(i<N&&!(job&&job.stop)){const j=i++,c=list[j];
+    for(let a=0;a<2&&!fps[j];a++)try{const im=await loadPic(c.image+'/low.webp'),cv=document.createElement('canvas');cv.width=300;cv.height=419;cv.getContext('2d').drawImage(im,0,0,300,419);fps[j]=cardFp(cv);ok++}catch(e){}
+    if(job)job.done++}}));
+  if(job&&job.stop)return -1;
+  if(ok<N*.5)throw new Error(`only ${ok} of ${N} pictures loaded`);
+  const first=list.find((c,j)=>fps[j]),tail='/'+first.localId,base=first.image.endsWith(tail)?first.image.slice(0,-tail.length):'';
+  const rec={v:2,sid,name:s.name||sid,total:s.cardCount?.official??s.cardCount?.total,date:s.releaseDate||'',serie:s.serie?.id||'',base,t:Date.now(),l:[],n:[],a:'',w:'',c:'',im:{}};
+  list.forEach((c,j)=>{const f=fps[j];if(!f)return;const k=rec.l.length;rec.l.push(String(c.localId));rec.n.push(c.name||'');rec.a+=f.a;rec.w+=f.w;rec.c+=fpC(f.c);if(!base||c.image!==base+'/'+c.localId)rec.im[k]=c.image+'/low.webp'});
+  await idb.set(sid,rec);idxLoad(rec);
+  if(load('cv.vaultPass','')){try{await vault(idxKey(sid),'PUT',JSON.stringify(rec))}catch(e){}idxMetaSoon()}
+  return ok}
+const idxKey=sid=>'idx-'+String(sid).toLowerCase().replace(/[^a-z0-9.\-]/g,'-').slice(0,30);
+let idxMetaT=null;
+function idxMetaSoon(){clearTimeout(idxMetaT);idxMetaT=setTimeout(idxMetaPush,12000)}
+async function idxMetaPush(wipe){clearTimeout(idxMetaT);if(!load('cv.vaultPass',''))return; // the list of indexed sets, so your other devices know what to download
+  try{let meta=wipe?null:await vault('idx-meta','GET');if(!meta||!meta.sets)meta={sets:{}};
+    for(const sid in IDX){const m=meta.sets[sid];if(!m||(m.t||0)<IDX[sid].t)meta.sets[sid]={t:IDX[sid].t,n:IDX[sid].N}}
+    meta.t=Date.now();await vault('idx-meta','PUT',JSON.stringify(meta))}catch(e){}}
+let idxSyncing=null;
+function idxSync(){return idxSyncing||(idxSyncing=idxSync1().finally(()=>{idxSyncing=null}))} // one download at a time
+async function idxSync1(){ // download sets another device has indexed (small: no pictures, just fingerprints)
+  await idxReady;if(!load('cv.vaultPass','')||idxBuilding||idxJob)return;let meta=null;try{meta=await vault('idx-meta','GET')}catch(e){return}
+  if(!meta||!meta.sets)return;const need=Object.keys(meta.sets).filter(sid=>!IDX[sid]||(IDX[sid].t||0)<(meta.sets[sid].t||0));if(!need.length)return;
+  const prog=idxBuilding={sync:true,done:0,total:need.length};let i=0,got=0;
+  try{await Promise.all([0,1,2,3].map(async()=>{while(i<need.length){const sid=need[i++];try{const d=await vault(idxKey(sid),'GET'),rec=d&&idxLoad(d);if(rec){await idb.set(rec.sid,rec);got++}}catch(e){}prog.done++}}));
+    if(got)toast(`Card picture index updated: ${Object.keys(IDX).length} sets, ${idxCount()} cards`)}
+  finally{if(idxBuilding===prog)idxBuilding=null}}
+async function buildIndex(sid){ // locking a set in Fast scan indexes that set if it isn't yet
+  await idxReady;if(!sid||IDX[sid]||idxBuilding||idxJob)return;
+  const prog=idxBuilding={sid,done:0,total:0};
+  try{if(load('cv.vaultPass','')){try{const d=await vault(idxKey(sid),'GET'),rec=d&&idxLoad(d);if(rec){await idb.set(rec.sid,rec);return}}catch(e){}}
+    const n=await buildSet(sid,prog);if(n>0)toast(`Learned ${n} card pictures from ${IDX[sid]?.name||'this set'}`)}
+  catch(e){toast(`Couldn’t index this set (${e.message||e}) — is the Worker on v0.0.5?`,5000)}finally{if(idxBuilding===prog)idxBuilding=null}}
+function idxDist(fp,c){const X=IDX[c.setId||String(c.id).slice(0,String(c.id).lastIndexOf('-'))];if(!X||!fp||!fp.a)return null;const i=X.l.findIndex(l=>sameNum(l,c.localId));if(i<0)return null; // how far this picture is from one card's official picture
+  const q=fpPack(fp);let ha=0,hw=0,cd=0;for(let j=0;j<16;j++){ha+=POP[X.A[i*16+j]^q.a[j]];hw+=POP[X.W[i*16+j]^q.w[j]]}for(let j=0;j<48;j++)cd+=Math.abs(X.C[i*48+j]-q.c[j]);return ha+.6*hw+cd/48*.6}
+function fpPack(fp){if(!fp._p)Object.defineProperty(fp,'_p',{value:{a:unhex(fp.a,new Uint8Array(16)),w:unhex(fp.w,new Uint8Array(16)),c:Uint8Array.from(fp.c,v=>Math.max(0,Math.min(255,v|0)))}});return fp._p}
+function idxTop(fp,K,era,only){ // the K closest official pictures; era = border colour seen on the card ('y' yellow, 'g' grey)
+  const q=fpPack(fp),qa=q.a,qw=q.w,qc=q.c,top=[];let worst=Infinity;
+  for(const sid in IDX){if(only&&sid!==only)continue;const X=IDX[sid],pen=era&&X.era&&X.era!==era?IDX_ERA:0,A=X.A,W=X.W,C=X.C;
+    for(let i=0;i<X.N;i++){let ha=0,hw=0,o=i*16;for(let j=0;j<16;j++){ha+=POP[A[o+j]^qa[j]];hw+=POP[W[o+j]^qw[j]]}
+      let d=ha+.6*hw+pen;if(d>=worst)continue;
+      let cd=0;o=i*48;for(let j=0;j<48;j++)cd+=Math.abs(C[o+j]-qc[j]);d+=cd/48*.6;if(d>=worst)continue;
+      top.push({d,sid,i});top.sort((x,y)=>x.d-y.d);if(top.length>K)top.pop();if(top.length>=K)worst=top[top.length-1].d}}
+  return top.map(t=>({d:t.d,c:idxCard(t.sid,t.i)}))}
+function idxMatch(fp,era,only){ // closest official picture, the runners-up, and whether the picture alone settles it
+  const list=idxTop(fp,8,era,only);if(!list.length)return null;const b=list[0],k0=norm(b.c.name);
+  const other=list.find(x=>norm(x.c.name)!==k0),second=other?other.d:Infinity,twins=list.filter(x=>x!==b&&norm(x.c.name)===k0&&x.d-b.d<12); // twins: the same picture printed in another set
+  return {d:b.d,c:b.c,second,list,twins,sure:b.d<=IDX_SURE&&second-b.d>=IDX_GAP&&!twins.length,maybe:b.d<=IDX_MAYBE}}
+function idxConfirm(list,r){ // the picture suggests a few cards; the name or number read off the card settles which one
+  const byNum=r.num?list.filter(x=>sameNum(x.c.localId,r.num.n)):[],byName=r.name?list.filter(x=>nameOk(x.c,r.name.k)):[];
+  const both=byNum.filter(x=>byName.includes(x));
+  if(both.length){const tot=both.filter(x=>String(x.c.setTotal)===r.num.tot);return {c:(tot.length?tot:both)[0].c,strong:true}}
+  if(byNum.length&&!r.name){const tot=byNum.filter(x=>String(x.c.setTotal)===r.num.tot);if(tot.length===1||byNum.length===1)return {c:(tot.length?tot:byNum)[0].c}}
+  if(byName.length){const ids=[...new Set(byName.map(x=>x.c.id))];
+    if(ids.length===1||byName[1].d-byName[0].d>=12)return {c:byName[0].c};
+    return {opts:byName.slice(0,6).map(x=>x.c),name:byName[0].c.name}}
+  return {}}
+const fastLog=[];function flog(m){fastLog.push(new Date().toTimeString().slice(0,8)+' '+m);if(fastLog.length>80)fastLog.shift()}
+/* ---------- Building the index for whole series ---------- */
+async function indexView(){
+  await idxReady;
+  if(!idxJob)open(`<h3>Card picture index<button data-x aria-label="Close">×</button></h3><p class="muted">Loading the list of sets…</p>`);
+  let series=load('cv.seriesList',null);
+  if(!series||Date.now()-series.t>7*864e5){try{const list=(await dex('/series')||[]).filter(s=>s.id!=='tcgp'),out=[];
+      await Promise.all(list.map(async(s,k)=>{try{const d=await dex('/series/'+encodeURIComponent(s.id)),st=(d?.sets||[]).filter(x=>!POCKET.test(x.id)&&(x.cardCount?.total||0)>0);if(st.length)out[k]={id:s.id,name:s.name,sets:st.map(x=>({id:x.id,name:x.name,n:x.cardCount?.total||0}))}}catch(e){}}));
+      series={t:Date.now(),list:out.filter(Boolean)};if(series.list.length)save('cv.seriesList',series)}catch(e){series=null}}
+  if(!series||!series.list.length){open(`<h3>Card picture index<button data-x aria-label="Close">×</button></h3><p class="muted">Couldn’t load the list of sets. Check your connection and try again.</p>`);return}
+  const L=series.list.slice().reverse(),iSv=series.list.findIndex(s=>s.id==='sv'),iSw=series.list.findIndex(s=>s.id==='swsh');
+  const def=series.list.filter((s,k)=>s.id==='swsh'||s.id==='sv'||(iSv>=0&&k>iSv&&iSw>=0&&iSw<iSv)).map(s=>s.id),sel=new Set(load('cv.idxSeries',def));
+  open(`<h3>Card picture index<button data-x aria-label="Close">×</button></h3>
+  <p class="muted" style="margin:0">Fingerprints the official picture of every card in the series you tick, so Fast scan can recognize those cards by picture instead of reading them. Do it once, on a PC or on Wi‑Fi: it downloads every card’s picture. With cloud save on, your other devices then download just the small finished index.</p>
+  <p class="note" id="idxNow" style="margin:8px 0 0">${Object.keys(IDX).length} sets indexed · ${idxCount()} cards</p>
+  <div class="tray" id="idxSeries">${L.map(s=>{const done=s.sets.filter(x=>IDX[x.id]).length,n=s.sets.reduce((a,x)=>a+x.n,0);return `<label class="trow" style="grid-template-columns:28px 1fr;cursor:pointer"><input type="checkbox" data-serie="${esc(s.id)}" ${sel.has(s.id)?'checked':''} style="width:22px;height:22px"><div><b>${esc(s.name)}</b><div class="muted" style="font-size:13px">${s.sets.length} sets · ${n.toLocaleString()} cards${done?` · ${done} indexed`:''}</div></div></label>`}).join('')}</div>
+  <p class="note" id="idxProg" style="margin:10px 0 0;min-height:1.4em"></p>
+  <div class="acts2"><button type="button" class="ghost" id="idxStop" style="display:none">Stop</button><button type="button" class="btn" id="idxGo" style="flex:1 1 auto">Start</button></div>`);
+  idxProgress()}
+function idxProgress(){const p=$('idxProg');if(!p)return;const j=idxJob,go=$('idxGo'),st=$('idxStop'),now=$('idxNow');
+  if(now)now.textContent=`${Object.keys(IDX).length} sets indexed · ${idxCount()} cards`;
+  if(j){p.textContent=j.msg||`Set ${Math.min(j.i+1,j.n)} of ${j.n} · ${j.setName||'…'} · ${j.done||0}/${j.total||0} pictures${j.bad?` · ${j.bad} sets failed`:''}`;if(go){go.disabled=true;go.textContent='Working…'}if(st)st.style.display='';setTimeout(idxProgress,400)}
+  else{if(go){go.disabled=false;go.textContent='Start'}if(st)st.style.display='none'}}
+async function idxRun(){ // index every set of the ticked series that isn't indexed yet
+  if(idxJob)return;const series=load('cv.seriesList',null);if(!series)return;
+  const sel=[...document.querySelectorAll('#idxSeries [data-serie]')].filter(c=>c.checked).map(c=>c.dataset.serie);save('cv.idxSeries',sel);
+  const todo=series.list.filter(s=>sel.includes(s.id)).flatMap(s=>s.sets).filter(x=>!IDX[x.id]);
+  if(!todo.length){const p=$('idxProg');if(p)p.textContent='Everything you ticked is already indexed.';return}
+  const job=idxJob={i:0,n:todo.length,done:0,total:0,bad:0,stop:false};idxProgress();let cards=0,lastErr='';
+  try{for(;job.i<todo.length&&!job.stop;job.i++){job.setName=todo[job.i].name;job.done=0;job.total=todo[job.i].n;
+      try{const n=await buildSet(todo[job.i].id,job);if(n>0)cards+=n}catch(e){job.bad++;lastErr=e.message||String(e);if(job.bad>=3&&!cards)break}}}
+  finally{idxJob=null;await idxMetaPush();
+    const p=$('idxProg'),msg=job.bad>=3&&!cards?`Stopped: the pictures aren’t loading (${lastErr}). Is the Worker on v0.0.5?`:`${job.stop?'Stopped':'Done'}: added ${cards.toLocaleString()} cards${job.bad?` · ${job.bad} sets failed (run it again to retry)`:''}${load('cv.vaultPass','')?' · saved to cloud':' · turn on cloud save to share it with your phone'}`;
+    idxProgress();if(p)p.textContent=msg;else toast(msg,5000)}}
 function loadPic(u){return new Promise((res,rej)=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>res(im);im.onerror=()=>rej(new Error('picture'));im.src=proxied(u)})}
 async function learnCollection(btn){ // fingerprint the official picture of every card you own (through your Worker)
   const todo=cards.filter(c=>c.id&&c.img&&!(known[c.id]?.fps||[]).some(f=>f.src==='img'));let n=0,bad=0;
@@ -1150,11 +1246,11 @@ function restore(txt){try{const j=JSON.parse(txt);if(!Array.isArray(j.cards))thr
 let stream=null,liveT=0,liveHist=[],lockQ=null,stableN=0,shooting=false,bgFrames=[],bgLast=0,bgBusy=false;
 function quadDist(a,b){const A=orderQuad(a),B=orderQuad(b);return Math.max(...A.map((p,i)=>Math.hypot(p.x-B[i].x,p.y-B[i].y)))}
 function vidMap(){const v=$('vid'),vr=v.getBoundingClientRect(),s=Math.max(vr.width/v.videoWidth,vr.height/v.videoHeight);return {v,vr,s,ox:(vr.width-v.videoWidth*s)/2,oy:(vr.height-v.videoHeight*s)/2}}
-function drawOv(q,locked){
+function drawOv(q,locked,solid){
   const o=$('ov'),d=devicePixelRatio||1;if(o.width!==o.clientWidth*d){o.width=o.clientWidth*d;o.height=o.clientHeight*d}
   const g=o.getContext('2d');g.clearRect(0,0,o.width,o.height);if(!q)return;
   const {v,s,ox,oy}=vidMap();g.beginPath();q.forEach((p,i)=>{const x=(p.x*v.videoWidth*s+ox)*d,y=(p.y*v.videoHeight*s+oy)*d;i?g.lineTo(x,y):g.moveTo(x,y)});g.closePath();
-  g.setLineDash([10*d,8*d]);g.lineWidth=2*d;g.strokeStyle=locked?'rgba(63,209,139,.75)':'rgba(255,255,255,.45)';g.stroke();
+  g.setLineDash(solid?[]:[10*d,8*d]);g.lineWidth=(solid?3:2)*d;g.strokeStyle=solid?'rgba(63,209,139,.95)':locked?'rgba(63,209,139,.75)':'rgba(255,255,255,.45)';g.stroke(); // solid green = locked to the card's border
 }
 function grabBackup(q){ // while you hold steady: keep the 3 sharpest recent frames
   const v=$('vid');if(bgBusy||Date.now()-bgLast<600||!v.videoWidth)return;bgBusy=true;bgLast=Date.now();
@@ -1166,24 +1262,31 @@ function grabBackup(q){ // while you hold steady: keep the 3 sharpest recent fra
   c.toBlob(b=>{bgBusy=false;if(!b||!stream)return;
     bgFrames.push({blob:b,quad:q.map(p=>({...p})),t:Date.now(),sharp});bgFrames.sort((a,b)=>b.sharp-a.sharp);if(bgFrames.length>3)bgFrames.length=3;preRead()},'image/jpeg',.93);
 }
-let preBusy=false,seen=null;
+let preBusy=false,seen=null,snapQ=null,fastQuick=0;
 async function preRead(){ // read the sharpest unread backup while you're still framing, so the answer is ready when you tap
   if(preBusy||!stream)return;const f=bgFrames.find(x=>!x.res&&!x.reading);if(!f)return;
   const best=Math.max(...bgFrames.map(x=>x.sharp));if(f.sharp<best*.7)return;
   preBusy=true;f.reading=true;
   try{const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[])]);if(!stream)return;
-    f.P=await prepare(f.blob,null,f.quad);if(!stream)return;
+    f.P=fastMode?await prepareFast(f.blob,f.quad):await prepare(f.blob,null,f.quad);if(!stream)return;
+    if(fastMode&&f.P.nq&&f.P.why.includes('locked to'))snapQ={q:f.P.nq,base:f.quad,t:Date.now()};
     f.fp=cardFp(f.P.canvas);
     if(fastMode&&((fastLast&&!fastClear&&fastLastFp&&fpDist(f.fp,fastLastFp)>85)||(fastTried&&fastReadFp&&fpDist(f.fp,fastReadFp)>85))){newCard();bgFrames=[f]} // a different card is on top now
     if(fastMode&&fastLast&&!fastClear)return; // still the card we just added
     if(fastMode){const km=knownMatch(f.fp);if(km&&km.sure){f.known=km.k;f.res={num:null,name:null,known:km.k.id};const same=bgFrames.filter(x=>x.known&&x.known.id===km.k.id);
       if(same.length>=2||km.d<=KNOWN_SURE*.86){fastAccept({id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},f.fp,f.P.canvas);return}}}
-    if(fastMode&&!fastTried){const im=idxMatch(f.fp); // official pictures of the sets you've indexed
-      if(im&&im.sure){fastAccept(im.c,f.fp,f.P.canvas);return}
-      if(im&&im.maybe){fastTried=1;fastReadFp=f.fp;fastNote='Checking…';
-        const r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true});fastNote='';
-        if((r.name&&nameOk(im.c,r.name.k))||(r.num&&sameNum(im.c.localId,r.num.n))){fastAccept(im.c,f.fp,f.P.canvas);return}
-        fastTried=0}}
+    if(fastMode&&!fastTried){const im=idxMatch(f.fp,f.P.era,load('cv.fastSet','')||null); // official pictures of every set you've indexed
+      flog(im?`picture: ${im.c.name} ${im.c.id} d${Math.round(im.d)} · next other card ${im.second===Infinity?'–':'d'+Math.round(im.second)}${im.twins.length?` · ${im.twins.length} same-picture printings`:''} · border ${f.P.era||'?'} · ${f.P.why}`:`picture: nothing to compare (${Object.keys(IDX).length} sets indexed) · border ${f.P.era||'?'} · ${f.P.why}`);
+      if(im&&im.sure){flog('→ added by picture alone');fastAccept(im.c,f.fp,f.P.canvas);return}
+      if(im&&im.maybe){fastTried=1;fastReadFp=f.fp;fastNote='Checking…';const list=im.list.filter(x=>x.d<=IDX_MAYBE);
+        let r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:false},{fast:true,quiet:true}),pk=idxConfirm(list,r); // the number alone often settles it
+        if(!pk.c&&fastMode){const r2=await readCard(f.P.canvas,w,dict,()=>{},{num:false,name:true},{fast:true,quiet:true});r={num:r.num,name:r2.name};pk=idxConfirm(list,r)}
+        fastNote='';if(!fastMode)return;
+        flog(`quick read: name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'} → ${pk.c?pk.c.name+' '+pk.c.id+(pk.strong?' (name + number agree)':''):pk.opts?'same picture in several sets: pick the printing':'doesn’t fit the picture matches'}`);
+        if(pk.c){if(pk.strong)pk.c._strong=true;fastAccept(pk.c,f.fp,f.P.canvas,!!pk.strong);return}
+        if(pk.opts){fastLast='pick:'+pk.name;fastLastFp=f.fp;fastClear=false;fastMoved=false;addPick({name:pk.name,opts:pk.opts});f.res={};return}
+        fastTried=0;
+        if(!r.name&&!r.num&&fastQuick<2){fastQuick++;bgFrames=bgFrames.filter(x=>x!==f);return}}} // nothing readable in this frame: try the next frame before the slow, careful read
     if(fastMode){ // one careful read per card, then (if needed) one sharp full-resolution photo
       if(fastTried>=1){f.res={};return}fastTried=1;fastReadFp=f.fp;fastNote='Reading…';
       let c=await fastFullRead(f.P,w,dict),src=f;
@@ -1191,7 +1294,7 @@ async function preRead(){ // read the sharpest unread backup while you're still 
       fastNote='';if(!fastMode)return;
       if(c)fastAccept(c,src.fp,src.P.canvas,true);
       else if(fastOpts){const o=fastOpts;fastOpts=null;fastLast='pick:'+o.name;fastLastFp=f.fp;fastClear=false;fastMoved=false;addPick(o)}
-      else fastStuck=true;
+      else{fastStuck=true;flog('couldn’t tell this card')}
       f.res={};return}
     f.res=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true});
     const done=bgFrames.filter(x=>x.res),nums=done.map(x=>x.res.num&&x.res.num.n+'/'+x.res.num.tot).filter(Boolean),names=done.map(x=>x.res.name&&x.res.name.name).filter(Boolean);
@@ -1237,12 +1340,106 @@ async function fastCheck(){ // two quick reads that agree → tray; still unsure
     if(!c&&!fastPhotoTried&&fastMode){fastPhotoTried=true;const r=await fastPhotoRead();if(r)({c,fp,canvas}=r)}
     if(c&&fastMode)fastAccept(c,fp,canvas,true)}
   catch(e){console.warn('fast scan',e)}finally{fastBusy=false;fastNote=''}}
-function fastAccept(c,fp,canvas,fromRead){if(!fastMode||fastLast===c.id){fastClear=false;return} // never the same card twice in a row (a flickering outline looks like a new card) — doubles: tap + in the tray
-  fastLast=c.id;fastLastFp=fp||null;fastClear=false;fastPhotoTried=true;bgFrames=[];seen=null;
+function fastAccept(c,fp,canvas,fromRead){if(!fastMode||fastLast===c.id){fastClear=false;if(fp)fastLastFp=fp;return} // never the same card twice in a row (a flickering outline looks like a new card) — doubles: tap + in the tray
+  fastLast=c.id;fastLastFp=fp||null;fastClear=false;fastPhotoTried=true;bgFrames=[];seen=null;{const dd=idxDist(fp,c);flog(`ADDED ${c.name} · ${c.setName} #${c.localId}${dd==null?'':' · its official picture: d'+Math.round(dd)}`)}
   const sure=fromRead&&c._strong;delete c._strong;
   if(sure&&lockQ){const q=lockQ.q;track={A:polyArea(q),cx:q.reduce((s,p)=>s+p.x,0)/4,cy:q.reduce((s,p)=>s+p.y,0)/4};save('cv.track',track)} // the next card should be about this size, or a little bigger
   addToTray(c);if(fp&&sure)learn(c,fp,'scan',canvas)} // only cards whose name AND number were read are remembered
-function newCard(){fastOpts=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastNote='';if(bgFrames.length){bgFrames=[];seen=null}}
+function newCard(){fastQuick=0;fastOpts=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastNote='';if(bgFrames.length){bgFrames=[];seen=null}}
+function blobCard(cv,sm,inner){let r=null;for(const t of [14,10,20,7]){r=blobCard1(cv,sm,t);if(r)break} // strictest colour difference first: tightest outline
+  if(!r||inner)return r;
+  let plain=false;try{plain=bandBusy(edgeMap(cv,sm),r.quad)<BAND_MIN}catch(e){}
+  if(!plain&&r.ar<=.42)return r;
+  // a big or plain patch is the scan box itself (seen against a darker room): the card is the colourful patch inside it
+  const W=sm.width,H=sm.height,xs=r.quad.map(p=>p.x),ys=r.quad.map(p=>p.y),bx=Math.max(0,Math.min(...xs)),by=Math.max(0,Math.min(...ys)),bw=Math.min(W,Math.max(...xs))-bx,bh=Math.min(H,Math.max(...ys))-by;
+  const ix=bx+bw*.07,iy=by+bh*.07,iw=bw*.86,ih=bh*.86;
+  if(iw>60&&ih>60){const k=Math.min(2,Math.max(W,H)/Math.max(iw,ih)),c2=document.createElement('canvas');c2.width=Math.round(iw*k);c2.height=Math.round(ih*k);c2.getContext('2d').drawImage(sm,ix,iy,iw,ih,0,0,c2.width,c2.height);
+    const r2=blobCard(cv,c2,true),ar=r2?r2.ar*iw*ih/(W*H):0;
+    if(r2&&ar/r.ar>.03&&ar/r.ar<.6)return {...r2,ar,quad:r2.quad.map(p=>({x:ix+p.x/k,y:iy+p.y/k}))}}
+  return plain?null:r}
+function blobCard1(cv,sm,CHROMA){ // the card is the patch whose colour differs from the scan box walls (the most common colour in view)
+  const m=cv.imread(sm),rgb=new cv.Mat(),lab=new cv.Mat(),mask=new cv.Mat(sm.height,sm.width,cv.CV_8UC1),cs=new cv.MatVector(),hi=new cv.Mat();
+  try{
+    cv.cvtColor(m,rgb,cv.COLOR_RGBA2RGB);cv.GaussianBlur(rgb,rgb,new cv.Size(5,5),0);cv.cvtColor(rgb,lab,cv.COLOR_RGB2Lab);
+    const d=lab.data,n=sm.width*sm.height,hA=new Uint32Array(256),hB=new Uint32Array(256),hL=new Uint32Array(256);
+    for(let i=0;i<n;i++){hL[d[i*3]]++;hA[d[i*3+1]]++;hB[d[i*3+2]]++}
+    const mode=h=>{let m=0;for(let i=1;i<256;i++)if(h[i]>h[m])m=i;return m},L0=mode(hL),A0=mode(hA),B0=mode(hB),md=mask.data;
+    for(let i=0;i<n;i++){const L=d[i*3],da=d[i*3+1]-A0,db=d[i*3+2]-B0;md[i]=(L>45&&(da*da+db*db>CHROMA*CHROMA||Math.abs(L-L0)>95))?255:0}
+    const k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(9,9)),k3=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(5,5));
+    cv.morphologyEx(mask,mask,cv.MORPH_CLOSE,k);cv.morphologyEx(mask,mask,cv.MORPH_OPEN,k3);
+    cv.findContours(mask,cs,hi,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE);
+    const W=sm.width,H=sm.height;let best=null;
+    for(let i=0;i<cs.size();i++){const c=cs.get(i),a=cv.contourArea(c);if(a<W*H*.02||a>W*H*.75){c.delete();continue}
+      const r=cv.minAreaRect(c),rw=Math.min(r.size.width,r.size.height),rh=Math.max(r.size.width,r.size.height),asp=rw/rh,fill=a/(rw*rh);
+      const cx=r.center.x/W,cy=r.center.y/H,central=1-Math.hypot(cx-.5,cy-.5);
+      const sc=a*(fill>.8?1:fill*fill)*(asp>.62&&asp<.8?1:.25)*central;
+      if(!best||sc>best.sc){const pts=cv.RotatedRect.points(r);best={sc,quad:pts.map(p=>({x:p.x,y:p.y})),ar:a/(W*H),asp,fill}}
+      c.delete()}
+    k.delete();k3.delete();return best&&best.fill>.7&&best.asp>.6&&best.asp<.82&&portraitQ(best.quad)?best:null}
+  finally{[m,rgb,lab,mask,hi].forEach(x=>x.delete());cs.delete()}}
+
+/* ---------- Border lock: a card's border is one flat colour — yellow (Sword & Shield and older) or silver-grey (Scarlet & Violet on) ---------- */
+function snapBorder(cv,src,quad){ // quad roughly on the card (±a border's width) → {quad: snapped to the border's outer edge, era:'y'|'g'|null} or null if no border is found (full-art cards)
+  const P0=orderQuad(quad),cardW=Math.hypot(P0[1].x-P0[0].x,P0[1].y-P0[0].y),w=360,k=Math.min(1,w*1.4/cardW);
+  const small=document.createElement('canvas');small.width=Math.max(8,Math.round(src.width*k));small.height=Math.max(8,Math.round(src.height*k));small.getContext('2d').drawImage(src,0,0,small.width,small.height);
+  const P=P0.map(p=>({x:p.x*k,y:p.y*k})),h=Math.round(w*CH/CW),mx=Math.round(w*.13),my=mx,RW=w+2*mx,RH=h+2*my;
+  const f=cv.matFromArray(4,1,cv.CV_32FC2,P.flatMap(p=>[p.x,p.y])),t=cv.matFromArray(4,1,cv.CV_32FC2,[mx,my,mx+w,my,mx+w,my+h,mx,my+h]);
+  const H=cv.getPerspectiveTransform(f,t),Hi=cv.getPerspectiveTransform(t,f),sm=cv.imread(small),rect=new cv.Mat(),rgb=new cv.Mat(),lab=new cv.Mat();
+  try{
+    cv.warpPerspective(sm,rect,H,new cv.Size(RW,RH),cv.INTER_LINEAR,cv.BORDER_REPLICATE);
+    cv.cvtColor(rect,rgb,cv.COLOR_RGBA2RGB);cv.GaussianBlur(rgb,rgb,new cv.Size(3,3),0);cv.cvtColor(rgb,lab,cv.COLOR_RGB2Lab);
+    const d=lab.data,med=a=>{a.sort((p,q)=>p-q);return a[a.length>>1]};
+    const dist=(p,q,wl)=>Math.hypot((p[0]-q[0])*wl,p[1]-q[1],p[2]-q[2]);
+    const len=Math.round(mx+w*.2),MINW=Math.round(w*.022),MAXW=Math.round(w*.085);
+    // each side's colour by depth (from outside the picture toward the card's centre) and how even that colour is along the side
+    const prof=side=>{const col=[],flat=[];for(let dp=0;dp<len;dp++){const L=[],A=[],B=[];
+        if(side<2){const x=side===0?dp:RW-1-dp;for(let y=Math.round(my+h*.22);y<my+h*.78;y+=2){const i=(y*RW+x)*3;L.push(d[i]);A.push(d[i+1]);B.push(d[i+2])}}
+        else{const y=side===2?dp:RH-1-dp;for(let x=Math.round(mx+w*.22);x<mx+w*.78;x+=2){const i=(y*RW+x)*3;L.push(d[i]);A.push(d[i+1]);B.push(d[i+2])}}
+        const raw=L.slice(),m=[med(L),med(A),med(B)];col.push(m);let dv=0;for(const v of raw)dv+=Math.abs(v-m[0]);flat.push(dv/raw.length)}return {col,flat}};
+    const PR=[0,1,2,3].map(prof),wall=[0,1,2].map(c=>med(PR.flatMap(p=>p.col.slice(0,4).map(v=>v[c]))));
+    // tint of a colour, steadied against how brightly that side is lit; the wall (white-ish) is the reference
+    const tint=c=>[(c[1]-128)/Math.max(40,c[0])*100,(c[2]-128)/Math.max(40,c[0])*100],wt=tint(wall);
+    // border candidates on each side: an even band, a border's width wide, with an edge on both sides
+    const cands=PR.map(({col,flat})=>{const G=x=>x>0&&x<len-1?dist(col[x+1],col[x-1],1):0,out=[];
+      for(let x=1;x<len-MINW-1;x++)for(let wd=MINW;wd<=MAXW&&x+wd<len-1;wd++){
+        const go=Math.max(G(x-1),G(x),G(x+1)),gi=Math.max(G(x+wd-1),G(x+wd),G(x+wd+1));if(go<5||gi<6)continue;
+        const band=col.slice(x+2,x+wd-1);if(band.length<3)continue;const c=[0,1,2].map(i=>med(band.map(v=>v[i])));
+        let un=0,fl=0;for(let i=x+2;i<x+wd-1;i++){un=Math.max(un,dist(col[i],c,1));fl+=flat[i]}fl/=band.length;
+        if(un>9||fl>12)continue;const u=tint(c),du=[u[0]-wt[0],u[1]-wt[1]];
+        out.push({xo:x,xi:x+wd,c,u,q:Math.min(go,gi,30)-un-fl*.5,yel:du[1]>=10&&Math.abs(du[0])<=9,gry:Math.hypot(du[0],du[1])<=9})}
+      out.sort((a,b)=>b.q-a.q);const keep=[];for(const o of out){if(keep.length>=40)break;if(keep.every(kk=>Math.abs(kk.xo-o.xo)>2||Math.abs(kk.xi-o.xi)>2))keep.push(o)}return keep});
+    const ASP=CW/CH,NOM=Math.round(w*.048),m=[mx,mx,my,my];
+    const solve=(lists,minSides,guess)=>{let best=null; // one band per side with the same tint, making a card-shaped rectangle; a side with no band follows from the card's shape (or, with two missing, from where the colourful patch ends)
+      const rate=(xo,cs,S,pen)=>{const x0=xo[0],x1=RW-1-xo[1],y0=xo[2],y1=RH-1-xo[3],err=Math.abs((x1-x0)/(y1-y0)-ASP)/ASP;if(err>.035)return;
+        const sc=S+300*err+(4-cs.length)*8+pen-cs.reduce((s,c)=>s+c.q,0)/cs.length*.3;if(!best||sc<best.sc)best={sc,x0,x1,y0,y1,n:cs.length,c:[0,1,2].map(i=>cs.reduce((s,c)=>s+c.c[i],0)/cs.length)}};
+      const tryCombo=pick=>{const cs=pick.filter(Boolean);if(cs.length<minSides)return;let S=0;for(const a of cs)for(const b of cs)S=Math.max(S,Math.hypot(a.u[0]-b.u[0],a.u[1]-b.u[1]));if(S>10)return;
+        const xo=pick.map(p=>p?p.xo:null),miss=[0,1,2,3].filter(i=>xo[i]==null);
+        if(miss.length===1){const i=miss[0];if(i<2){const W=(RH-1-xo[2]-xo[3])*ASP;xo[i]=RW-1-xo[1-i]-W}else{const Hh=(RW-1-xo[0]-xo[1])/ASP;xo[i]=RH-1-xo[5-i]-Hh}rate(xo,cs,S,0)}
+        else if(miss.length===2&&guess){for(const ga of guess)for(const gb of guess){const t2=xo.slice();t2[miss[0]]=m[miss[0]]+ga;t2[miss[1]]=m[miss[1]]+gb;rate(t2,cs,S,4)}}
+        else if(!miss.length)rate(xo,cs,S,0)};
+      const opt=a=>a.slice(0,6).concat([null]);for(const L of opt(lists[0]))for(const R of opt(lists[1]))for(const T of opt(lists[2]))for(const B of opt(lists[3]))tryCombo([L,R,T,B]);return best};
+    // yellow border: its outer edge is where the colourful patch ends (or a little inside, if a card underneath sticks out)
+    let best=solve(cands.map((cs,si)=>cs.filter(c=>c.yel&&c.xo>=m[si]-w*.03&&c.xo<=m[si]+w*.09)),3,null),era=best?'y':null;
+    const yelSides=cands.filter((cs,si)=>cs.some(c=>c.yel&&c.q>0&&c.xo>=m[si]-w*.03&&c.xo<=m[si]+w*.09)).length;
+    if(!best&&yelSides>=2)return {quad:P0.map(p=>({x:p.x,y:p.y})),era:'y',sides:0,dbg:'yellow rim seen, edges unclear'}; // yellow rim on two sides: a yellow-border card, just not cleanly outlined — leave the outline as it is
+    if(!best){ // grey border: it sits just outside the card's colourful body
+      best=solve(cands.map((cs,si)=>cs.filter(c=>c.gry&&c.xi>=m[si]-w*.035&&c.xi<=m[si]+w*.12&&c.xo>=m[si]-w*.1)),2,[-NOM,0]);if(best)era='g'}
+    if(!best)return null;
+    const {x0,x1,y0,y1}=best,grow=(x1-x0)*(y1-y0)/(w*h);if(grow<.8||grow>1.32)return null;
+    const hm=Hi.data64F,map=(x,y)=>{const z=hm[6]*x+hm[7]*y+hm[8];return {x:(hm[0]*x+hm[1]*y+hm[2])/z/k,y:(hm[3]*x+hm[4]*y+hm[5])/z/k}};
+    return {quad:[map(x0,y0),map(x1,y0),map(x1,y1),map(x0,y1)],era,sides:best.n,dbg:`${era} n${best.n} sc${best.sc.toFixed(1)} grow${grow.toFixed(2)} cands ${cands.map(c=>c.length).join('/')}`}}
+  finally{[f,t,H,Hi,sm,rect,rgb,lab].forEach(x=>x.delete())}}
+async function prepareFast(file,q){ // crop around the live outline (with plenty of wall around it), find the card by colour at higher resolution, flatten it
+  const bmp=await createImageBitmap(file),W=bmp.width,H=bmp.height,xs=q.map(p=>p.x*W),ys=q.map(p=>p.y*H);
+  let x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys);const pw=(x1-x0)*.6,ph=(y1-y0)*.6;
+  x0=Math.max(0,x0-pw);y0=Math.max(0,y0-ph);x1=Math.min(W,x1+pw);y1=Math.min(H,y1+ph);
+  const src=document.createElement('canvas');src.width=Math.round(x1-x0);src.height=Math.round(y1-y0);src.getContext('2d').drawImage(bmp,x0,y0,src.width,src.height,0,0,src.width,src.height);bmp.close?.();
+  const {cv}=await loadCV(),k=Math.min(1,760/Math.max(src.width,src.height)),sm=document.createElement('canvas');sm.width=Math.round(src.width*k);sm.height=Math.round(src.height*k);sm.getContext('2d').drawImage(src,0,0,sm.width,sm.height);
+  let quad=null,why='used the live outline',era=null;try{const r=blobCard(cv,sm);if(r){quad=r.quad.map(p=>({x:p.x/k,y:p.y/k}));why='card found by its colour'}}catch(e){}
+  if(!quad)quad=q.map(p=>({x:p.x*W-x0,y:p.y*H-y0}));
+  try{const sb=snapBorder(cv,src,quad);if(sb){quad=sb.quad;era=sb.era;why+=sb.sides?` · locked to its ${era==='y'?'yellow ':era==='g'?'grey ':''}border`:' · yellow border seen, not locked'}else why+=' · no border found'}catch(e){}
+  const out=document.createElement('canvas');out.width=CW;out.height=CH;warp(cv,src,quad,out);
+  return {canvas:out,found:true,why,era,nq:quad.map(p=>({x:(p.x+x0)/W,y:(p.y+y0)/H})),frame:src,size:`${W}×${H}`,area:`${src.width}×${src.height}`}}
 function portraitQ(q){const xs=q.map(p=>p.x),ys=q.map(p=>p.y),w=Math.max(...xs)-Math.min(...xs),h=Math.max(...ys)-Math.min(...ys),a=w/h;return a>.55&&a<.88}
 function findCards(cv,sm){ // the biggest rectangle may be the scan box: keep looking inside it and collect upright card-shaped outlines
   const W=sm.width,H=sm.height,out=[];let cur=sm,ox=0,oy=0,sc=1;
@@ -1290,7 +1487,7 @@ async function fastPhotoRead(){ // quick reads weren't enough: one full-resoluti
   if(!blob){const f=bgFrames.slice().sort((a,b)=>b.sharp-a.sharp)[0];if(!f)return null;blob=f.blob;hint=f.quad}
   if(!fastMode)return null;fastNote='Reading the sharp photo…';
   const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[])]);
-  const P=await prepare(blob,null,hint);if(!fastMode)return null;const fp=cardFp(P.canvas),km=knownMatch(fp);
+  const P=await prepareFast(blob,hint);if(!fastMode)return null;const fp=cardFp(P.canvas),km=knownMatch(fp);
   if(km&&km.sure)return {c:{id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},fp,canvas:P.canvas};
   const c=await fastFullRead(P,w,dict);return c?{c,fp,canvas:P.canvas}:null}
 async function fastFullRead(P,w,dict){ // the same careful reading and matching as a normal scan, without the screens
@@ -1299,6 +1496,7 @@ async function fastFullRead(P,w,dict){ // the same careful reading and matching 
   if((!r.num||!r.name)&&P.frame){const r2=await readLoose(P.frame,w,dict);r={...r,num:r.num||r2.num,name:r.name||r2.name,numText:(r.numText||'')+' '+(r2.numText||'')}}
   if((!r.num||!r.name)&&fastMode){const r3=await readAnchors(P.canvas,w,dict,{num:!r.num,name:!r.name},'');r={...r,num:r.num||r3.num,name:r.name||r3.name,numText:(r.numText||'')+' '+(r3.numText||'')}}
   if(!fastMode)return null;seen={name:r.name&&r.name.name,num:r.num&&r.num.n+'/'+r.num.tot,n:1};
+  flog(`careful read: name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'}`);
   if(!r.name&&!r.num)return null;
   const strong=c=>{if(c&&r.num&&sameNum(c.localId,r.num.n)&&(!r.name||nameOk(c,r.name.k)))c._strong=true;return c}; // name and number both agree → safe to learn from
   if(load('cv.fastSet',''))return strong(await resolveFast(r.name,r.num)); // set locked: only that set
@@ -1328,7 +1526,8 @@ function trayView(){
   <div class="tray">${tray.map(x=>`<div class="trow">${x.img?`<img src="${esc(x.img)}" alt="" loading="lazy">`:'<div class="ph"></div>'}<div><b>${esc(x.name)}</b>${x.pick?`<div class="muted" style="font-size:13px">Which printing?</div><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${x.pick.map((c,i)=>`<button type="button" class="ghost" data-tp="${x.tid}" data-i="${i}" style="min-height:30px;padding:0 8px;font-size:12px">${esc(c.setName)} #${esc(c.localId)}</button>`).join('')}</div>`:`<div class="muted" style="font-size:13px">${esc(x.set)} · #${esc(x.number)}${x.price!=null?' · '+money(x.price):''}</div>`}</div>
     <div class="q"><button data-tq="${x.tid}" data-d="-1" aria-label="One less">−</button><span>${x.qty||1}</span><button data-tq="${x.tid}" data-d="1" aria-label="One more">+</button></div></div>`).join('')}</div>
   <div class="acts2" style="margin-top:12px"><button type="button" class="danger" id="trayclr">Clear tray</button><button type="button" class="btn" id="trayadd" style="flex:1 1 auto">Add all to collection</button></div>`:'<p class="muted">The tray is empty.</p>'}
-  <button type="button" class="scan" id="fast" style="width:100%;margin-top:10px">⚡ Keep scanning</button>`)}
+  <button type="button" class="scan" id="fast" style="width:100%;margin-top:10px">⚡ Keep scanning</button>
+  ${fastLog.length?'<button type="button" class="ghost" id="flogCopy" style="width:100%;margin-top:8px">Copy fast-scan log (to send to Claude)</button>':''}`)}
 async function trayAdd(){
   const items=tray.filter(x=>!x.pick);let n=0;
   for(const x of items){
@@ -1350,7 +1549,8 @@ async function liveLoop(){
       const cx=Math.max(0,gx-gw*pad),cy=Math.max(0,gy-gh*pad),cw=Math.min(v.videoWidth,gx+gw*(1+pad))-cx,ch=Math.min(v.videoHeight,gy+gh*(1+pad))-cy;
       const k=Math.min(1,480/Math.max(cw,ch));sm.width=Math.round(cw*k);sm.height=Math.round(ch*k);sm.getContext('2d').drawImage(v,cx,cy,cw,ch,0,0,sm.width,sm.height);
       let q=null;
-      if(fastMode){const toN=p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight});_cv=cv;const cs=findCards(cv,sm).map(c=>({q:c.q.map(toN),ar:c.ar,busy:c.busy,band:c.band})),pk=pickBoxCard(cs);q=pk?pk.q:null;if(window._dbgc)console.info('FAST cands',cs.map(c=>c.ar.toFixed(3)+'b'+(c.band!=null?c.band.toFixed(3):'-')+(c.busy!=null?'/'+c.busy.toFixed(3):'')).join(','),'pick',pk&&pk.ar.toFixed(3))}
+      if(fastMode){const toN=p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight});_cv=cv;
+        let bc=null;try{bc=blobCard(cv,sm)}catch(e){}if(bc){q=bc.quad.map(toN)}else{const cs=findCards(cv,sm).map(c=>({q:c.q.map(toN),ar:c.ar,busy:c.busy,band:c.band})),pk=pickBoxCard(cs);q=pk?pk.q:null;if(window._dbgc)console.info('FAST cands',cs.map(c=>c.ar.toFixed(3)+'b'+(c.band!=null?c.band.toFixed(3):'-')+(c.busy!=null?'/'+c.busy.toFixed(3):'')).join(','),'pick',pk&&pk.ar.toFixed(3))}}
       else{let r=null;try{r=detectQuad(cv,sm,480)}catch(e){} // live preview: plain outline (case check runs on the full-res photo)
         q=r&&r.area>.1?r.quad.map(p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight})):null}
       liveHist.push(q);if(liveHist.length>3)liveHist.shift();
@@ -1360,10 +1560,11 @@ async function liveLoop(){
         if(noCardN>=13)fastMoved=true; // the same card counts again only after the frame was empty ~2s (use + in the tray for doubles on a stack)
         if(noCardN>=8||(((fastLast&&!fastClear)||fastTried)&&!fastNote&&bigMoveN>=3))newCard()}
       if(q)lockQ={q,t:Date.now()};stableN=steady?stableN+1:0;
-      drawOv(q,steady);
+      const locked=fastMode&&snapQ&&q&&Date.now()-snapQ.t<5000&&quadDist(snapQ.base,q)<.04;if(!locked&&snapQ&&(!q||Date.now()-snapQ.t>5000))snapQ=null;
+      drawOv(locked?snapQ.q:q,steady,locked);
       if(steady&&stableN>=2)grabBackup(q);
       const seenTxt=seen&&(seen.name||seen.num)?` · Seen: ${seen.name||'?'}${seen.num?' '+seen.num:''}`:'';
-      if(fastMode)$('camst').textContent=(idxBuilding&&idxBuilding.total?`Learning set pictures ${idxBuilding.done}/${idxBuilding.total} · `:'')+(fastNote?fastNote+seenTxt:fastStuck&&!(fastLast&&!fastClear)?'Couldn’t tell this one — tap the shutter for a full scan, or drop the next card'+seenTxt:!q?(tray.length?'Next card':'Put a card in the frame'):fastLast&&!fastClear?'Added ✓ — drop the next card':`${steady?'Reading…':'Hold steady'}${seenTxt}`);
+      if(fastMode)$('camst').textContent=(idxBuilding&&idxBuilding.total?`${idxBuilding.sync?'Downloading picture index':'Learning set pictures'} ${idxBuilding.done}/${idxBuilding.total} · `:'')+(fastNote?fastNote+seenTxt:fastStuck&&!(fastLast&&!fastClear)?'Couldn’t tell this one — tap the shutter for a full scan, or drop the next card'+seenTxt:!q?(tray.length?'Next card':'Put a card in the frame'):fastLast&&!fastClear?'Added ✓ — drop the next card':`${steady?'Reading…':'Hold steady'}${seenTxt}`);
       else $('camst').textContent=(!q?'Fit the card in the frame · avoid glare':steady?`Ready — tap the shutter${bgFrames.length?` · ${bgFrames.length} backup shot${bgFrames.length>1?'s':''}`:''}`:'Card detected — hold steady')+seenTxt;
     }
     liveT=setTimeout(tick,150)};
@@ -1378,7 +1579,7 @@ function setupZoom(tr){ // camera zoom (if the phone allows it) makes far-away c
 function stopCam(){fastMode=false;clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
 function camErr(m){const e=$('camerr');e.innerHTML=m;e.style.display='block';$('shoot').style.display='none'}
 async function startCam(fast){
-  fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastNote='';noCardN=0;unsteadyN=0;$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();buildIndex(load('cv.fastSet',''))}
+  fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastNote='';noCardN=0;unsteadyN=0;$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
   try{
@@ -1458,7 +1659,12 @@ $('modal').addEventListener('click',e=>{
   if(e.target.id==='vpull'){if(e.target.dataset.sure){setCloudMsg('Loading…');cloudSync('pull')}else{e.target.dataset.sure=1;e.target.textContent='Tap again — replaces this device’s data'}return}
   if(e.target.id==='memView')return memoryView();
   if(e.target.id==='memClr'){if(e.target.dataset.sure){known={};save('cv.known',known);touch('known');return memoryView()}e.target.dataset.sure=1;e.target.textContent='Tap again to clear everything it learned';return}
-  if(e.target.id==='idxClr'){for(const k in IDX){localStorage.removeItem('cv.idx.'+k);delete IDX[k]}return settingsView()}
+  if(e.target.id==='idxBuild')return indexView();
+  if(e.target.id==='idxGo'){idxRun();return}
+  if(e.target.id==='idxStop'){if(idxJob){idxJob.stop=true;idxJob.msg='Stopping after this set…'}return}
+  if(e.target.id==='flogCopy'){navigator.clipboard.writeText(`Card Vault ${VERSION} fast-scan log · ${Object.keys(IDX).length} sets / ${idxCount()} cards indexed\n`+fastLog.join('\n')).then(()=>toast('Fast-scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
+  if(e.target.id==='idxClr'){if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tap again: clears it on every device';return}
+    for(const k in IDX)delete IDX[k];idb.clear().catch(()=>{});idxMetaPush(true);return settingsView()}
   if(e.target.dataset.forget){delete known[e.target.dataset.forget];save('cv.known',known);touch('known');return memoryView()}
   if(e.target.id==='learnAll'){e.target.disabled=true;learnCollection(e.target);return}
   if(e.target.id==='notit'&&_rescan){const f=_rescan;_rescan=null;f();return}
