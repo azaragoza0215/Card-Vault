@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.19</small>
+        <small class="ver" id="ver">v0.0.20</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -108,7 +108,15 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 body:not([data-tab="vault"]) #vaultView{display:none}body:not([data-tab="soon"]) #soonView{display:none}
 body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 body:not([data-tab="home"]) .hero{padding-bottom:16px}
-.vhead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:16px}.vhead h2{margin:0;font-size:22px}
+.vhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;flex-wrap:wrap}.vhead h2{margin:0;font-size:22px}
+.vbtn{min-height:34px;padding:0 12px;border-radius:99px;font-size:13px;font-weight:600;background:transparent;border:1px solid var(--line);color:var(--ink);display:inline-flex;align-items:center;gap:6px;margin-right:auto}
+.list.big{grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:22px}
+.bigc{display:block;width:100%;background:transparent;border:0;border-radius:0;padding:0;min-height:0;text-align:start;font-weight:400;color:var(--ink)}
+.bigc .bh{display:flex;justify-content:space-between;align-items:baseline;gap:14px;margin:0 2px 8px}
+.bigc .bh b{font-size:18px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bigc .bh i{font-style:normal;font-size:18px;font-weight:800;flex:none}
+.bigc img,.bigc .ph{width:100%;height:auto;aspect-ratio:63/88;object-fit:contain;border-radius:4.4%/3.2%;display:block;background:transparent}
+.bigc .ph{background:var(--line)}
 .hhead{display:flex;align-items:baseline;justify-content:space-between;margin:20px 2px 8px}.hhead h2{margin:0;font-size:17px}
 .link{background:transparent;color:var(--red);font-weight:700;min-height:32px;padding:0 4px}
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
@@ -130,7 +138,7 @@ body:not([data-tab="home"]) .hero{padding-bottom:16px}
 .fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));border-radius:99px;min-height:56px;padding:0 22px;font-size:17px;font-weight:700;box-shadow:0 8px 24px rgba(215,38,30,.4);z-index:5}
 </style>
 <main class="wrap" id="vaultView">
-  <div class="vhead"><h2>Card Vault</h2><span class="muted" id="vsum"></span></div>
+  <div class="vhead"><h2>Card Vault</h2><button type="button" class="vbtn" id="viewBtn" aria-label="Switch between list and large cards"></button><span class="muted" id="vsum"></span></div>
   <div class="bar">
     <input id="filter" type="search" placeholder="Filter your cards" aria-label="Filter your cards">
     <select id="sort" aria-label="Sort">
@@ -245,7 +253,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.19'; // bump on every change
+const VERSION='v0.0.20'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -285,9 +293,12 @@ function renderList(){
   let a=cards.filter(c=>!q||(c.name+' '+c.set+' '+c.number).toLowerCase().includes(q));
   const chg=c=>(c.prevUnit!=null&&unit(c)!=null)?(unit(c)-c.prevUnit)*(c.qty||1):0;
   a.sort(s==='name'?(x,y)=>x.name.localeCompare(y.name):s==='added'?(x,y)=>(y.added||0)-(x.added||0):s==='change'?(x,y)=>Math.abs(chg(y))-Math.abs(chg(x)):(x,y)=>cval(y)-cval(x));
+  const big=load('cv.view','list')==='big';$('list').classList.toggle('big',big);
+  $('viewBtn').innerHTML=big?'<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>List':'<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="1.5" width="10" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>Large';
   if(!cards.length){$('list').innerHTML='<div class="empty" style="grid-column:1/-1"><b>No cards yet</b>Tap “+ Add card”, search a name like “Charizard”, and pick your printing.</div>';return}
   const piUsed=cards.some(c=>(c.graded&&c.gSrc==='pi')||c.rawSrc==='pi');
   $('credit').innerHTML=piUsed?'Some prices: <a href="https://www.pokeinvest.io" target="_blank" rel="noopener">Prices by PokeInvest</a>':'';
+  if(big){$('list').innerHTML=a.map(c=>`<button class="bigc" data-u="${esc(c.uid)}"><span class="bh"><b>${esc(c.name)}</b><i>${c.energy?'×'+(c.qty||1):unit(c)==null?'—':money(cval(c))}</i></span>${c.img?`<img src="${esc(bigSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<div class="ph" data-nopic="${esc(c.uid)}"></div>`}</button>`).join('');return} // large view: the name, the price, the card — nothing else
   $('list').innerHTML=a.map(c=>{
     const u=unit(c), d=c.prevUnit!=null&&u!=null?u-c.prevUnit:null;
     const tag=c.energy?'<span class="tag raw">Energy</span>':c.graded?`<span class="tag">${esc(c.graded.grader)} ${esc(c.graded.grade)}</span>`:`<span class="tag raw">${esc(c.variant?vname(c.variant):'Raw')}</span>`;
@@ -306,15 +317,18 @@ function renderChart(){
   const cut=new Date();cut.setDate(cut.getDate()-RANGES[range]);
   const pts=Object.keys(hist).sort().filter(d=>new Date(d+'T00:00')>=cut).map(d=>({d,v:hist[d]}));
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
-  if(pts.length<2){svg.innerHTML=`<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".55" font-size="14">Your value line starts here — it grows one point per day you open the app.</text>`;return}
+  const fmt=d=>new Date(d+'T00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'});
+  const grid=[0,1,2,3].map(i=>{const y=(P.t+i*(H-P.t-P.b)/3).toFixed(1);return `<line x1="${P.l}" x2="${W-P.r}" y1="${y}" y2="${y}" stroke="currentColor" stroke-width="1" opacity="${i===3?.22:.1}"/>`}).join('');
+  if(pts.length<2){ // not enough days yet: the empty grid, and today's point once there is one (the line appears from the second day)
+    svg.innerHTML=grid+(pts.length?`<circle cx="${W-P.r-5}" cy="${(P.t+(H-P.t-P.b)/3).toFixed(1)}" r="4.5" fill="var(--up)"/><text x="${W-P.r}" y="${H-5}" font-size="12" fill="currentColor" opacity=".6" text-anchor="end">${fmt(pts[0].d)}</text>`:'');
+    $('chartTitle').textContent='Value over time';return}
   const vs=pts.map(p=>p.v),mn=Math.min(...vs),mx=Math.max(...vs),sp=(mx-mn)||1;
   const t0=new Date(pts[0].d).getTime(),t1=new Date(pts[pts.length-1].d).getTime()||t0+1;
   const X=d=>P.l+(new Date(d).getTime()-t0)/((t1-t0)||1)*(W-P.l-P.r), Y=v=>P.t+(1-(v-mn)/sp)*(H-P.t-P.b);
   const line=pts.map((p,i)=>(i?'L':'M')+X(p.d).toFixed(1)+' '+Y(p.v).toFixed(1)).join(' ');
   const up=vs[vs.length-1]>=vs[0], col=up?'var(--up)':'var(--down)';
   const lp=pts[pts.length-1];
-  const fmt=d=>new Date(d+'T00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'});
-  svg.innerHTML=`<path d="${line} L${X(lp.d)} ${H-P.b} L${X(pts[0].d)} ${H-P.b} Z" fill="${col}" opacity=".12"/>
+  svg.innerHTML=grid+`<path d="${line} L${X(lp.d)} ${H-P.b} L${X(pts[0].d)} ${H-P.b} Z" fill="${col}" opacity=".12"/>
   <path d="${line}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>
   <circle cx="${X(lp.d)}" cy="${Y(lp.v)}" r="4.5" fill="${col}"/>
   <text x="${P.l}" y="${H-5}" font-size="12" fill="currentColor" opacity=".6">${fmt(pts[0].d)}</text>
@@ -347,6 +361,9 @@ let kept=load('cv.kept',{}),picDown=0,keepBusy=false,keepWait=0,keepNote='',keep
 const keptKey=u=>u.replace(/^https:\/\/assets\.tcgdex\.net\//,'').replace(/\/low\.webp$/,'');
 const isKept=u=>!!(u&&kept[keptKey(u)]);
 function picSrc(c){return picDown&&Date.now()-picDown<6e5&&isKept(c.img)?proxied(c.img,1):c.img} // TCGdex just failed: go straight to your own copy
+function bigSrc(c){ // the sharp picture for the large view (your own copy while TCGdex is down; the small one is the fallback)
+  if(c.energy||!isDex(c.img))return c.img;if(picDown&&Date.now()-picDown<6e5&&isKept(c.img))return proxied(c.img,1);
+  return isDex(c.imgLarge)?c.imgLarge:c.img.replace(/\/low\.webp$/,'/high.webp')}
 function keepStats(){const have=cards.filter(c=>isDex(c.img));return {n:have.filter(c=>isKept(c.img)).length,of:have.length}}
 function keepLine(){const k=keepStats();return `Picture backup: ${k.of?Math.round(k.n/k.of*100)+'% · ':''}${k.n} of ${k.of} card picture${k.of===1?'':'s'} kept in your cloud save${keepNote?' — '+keepNote:''}`}
 function keepSoon(ms){clearTimeout(keepT);keepT=setTimeout(()=>keepPics().catch(()=>{}),ms||5000)}
@@ -1909,6 +1926,7 @@ $('homeLists').onclick=e=>{const a=e.target.closest('[data-all]');if(a){$('sort'
   const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
 $('refreshBtn').onclick=()=>refresh(false);
 $('filter').oninput=renderList;$('sort').onchange=renderList;
+$('viewBtn').onclick=()=>{save('cv.view',load('cv.view','list')==='big'?'list':'big');renderList();fixPics()};
 $('ranges').onclick=e=>{const b=e.target.closest('[data-r]');if(b){range=b.dataset.r;save('cv.range',range);renderChart()}};
 $('list').onclick=e=>{const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
 $('modal').addEventListener('click',e=>{
