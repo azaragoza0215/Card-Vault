@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.22</small>
+        <small class="ver" id="ver">v0.0.23</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -256,7 +256,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.22'; // bump on every change
+const VERSION='v0.0.23'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1409,6 +1409,17 @@ function grabBackup(q){ // while you hold steady: keep the 3 sharpest recent fra
   const v=$('vid'),waiting=fastMode&&fastLast&&!fastClear; // waiting = the card just added is still on top
   if(bgBusy&&Date.now()-bgLast>4000)bgBusy=false; // a frame that never finished saving must not block every later one
   if(bgBusy||Date.now()-bgLast<(waiting?1500:600)||!v.videoWidth)return;bgBusy=true;bgLast=Date.now();
+  if(fastMode){ // Fast scan: keep just the piece of the frame around the card, as it is. Turning a whole 4K frame into a JPEG and unpacking it again cost seconds per card on a phone.
+    const W=v.videoWidth,H=v.videoHeight,xs=q.map(p=>p.x*W),ys=q.map(p=>p.y*H),x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys),pw=(x1-x0)*.62,ph=(y1-y0)*.62;
+    const ox=Math.max(0,Math.floor(x0-pw)),oy=Math.max(0,Math.floor(y0-ph)),cw=Math.min(W,Math.ceil(x1+pw))-ox,ch=Math.min(H,Math.ceil(y1+ph))-oy;bgBusy=false;if(cw<16||ch<16)return;
+    bgFrames=bgFrames.filter(f=>Date.now()-f.t<8000);
+    if(waiting||wakeGrab){bgFrames=bgFrames.filter(f=>f.reading);wakeGrab=false} // only the newest look matters: is it still the same card?
+    const used=new Set(bgFrames.map(f=>f.blob&&f.blob.cv));let c=grabPool.find(x=>!used.has(x));if(!c){if(grabPool.length>=4)return;c=document.createElement('canvas');grabPool.push(c)} // a few canvases, used over and over: no pile of big pictures in memory
+    if(c.width!==cw||c.height!==ch){c.width=cw;c.height=ch}c.getContext('2d').drawImage(v,ox,oy,cw,ch,0,0,cw,ch);
+    const sharp=sharpness(c,x0-ox,y0-oy,Math.max(8,x1-x0),Math.max(8,y1-y0));
+    if(bgFrames.length>=2&&sharp<=Math.min(...bgFrames.map(f=>f.sharp)))return;
+    bgFrames.push({blob:{cv:c,ox,oy,W,H},quad:q.map(p=>({...p})),t:Date.now(),sharp,th:lastThumb&&Date.now()-lastThumbAt<600?lastThumb:null,thq:lastThumb&&Date.now()-lastThumbAt<600?lastThumbQ:null});
+    bgFrames.sort((a,b)=>b.sharp-a.sharp);if(bgFrames.length>2)bgFrames.length=2;preRead();return}
   const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
   const xs=q.map(p=>p.x*c.width),ys=q.map(p=>p.y*c.height),x0=Math.max(0,Math.min(...xs)),y0=Math.max(0,Math.min(...ys));
   const sharp=sharpness(c,x0,y0,Math.max(8,Math.min(c.width,Math.max(...xs))-x0),Math.max(8,Math.min(c.height,Math.max(...ys))-y0));
@@ -1418,7 +1429,10 @@ function grabBackup(q){ // while you hold steady: keep the 3 sharpest recent fra
   c.toBlob(b=>{bgBusy=false;if(!b||!stream)return;
     bgFrames.push({blob:b,quad:q.map(p=>({...p})),t:Date.now(),sharp,th:lastThumb&&Date.now()-lastThumbAt<600?lastThumb:null,thq:lastThumb&&Date.now()-lastThumbAt<600?lastThumbQ:null});bgFrames.sort((a,b)=>b.sharp-a.sharp);if(bgFrames.length>3)bgFrames.length=3;preRead()},'image/jpeg',.93);
 }
-let preBusy=false,seen=null,snapQ=null,fastQuick=0,preEpoch=0,preAt=0,preStage='',fastWhy='';
+let preBusy=false,seen=null,snapQ=null,fastQuick=0,preEpoch=0,preAt=0,preStage='',fastWhy='';const grabPool=[];
+function frameSrc(file){ // what a grabbed frame is: a photo/JPEG — or, in Fast scan, the piece of a video frame around the card (cv), with where it sat in the whole frame
+  if(file&&file.cv)return Promise.resolve({img:file.cv,W:file.W,H:file.H,ox:file.ox,oy:file.oy,x1:file.ox+file.cv.width,y1:file.oy+file.cv.height,close(){}});
+  return createImageBitmap(file).then(b=>({img:b,W:b.width,H:b.height,ox:0,oy:0,x1:b.width,y1:b.height,close(){b.close?.()}}))}
 const preMax=()=>NATIVE?25000:75000;
 function preWatch(){ // a read that never comes back must not freeze the scanner: let go of it and carry on with fresh frames
   if(!preBusy||!fastMode||Date.now()-preAt<(preStage==='getting ready'?70000:preMax()))return;
@@ -1436,11 +1450,15 @@ async function preRead(){ // read the sharpest unread backup while you're still 
       // Waiting on a card that was just added (or couldn't be told): is the SAME card still on top? Look at the very same spot, flattened the very same way —
       // so the answer doesn't depend on finding the card's edges again. After something moved over the stack and settled, even a small difference counts, because reading is quick.
       if(!woke&&coverN>=1&&Date.now()-moveAt<450&&Date.now()-coverStart<1500&&(idleA||fastTried)){drop();return} // something is moving over the card right now: give it a moment to settle (1.5 s at most), then look
-      if(ref&&rq&&(idleA||fastTried)){stage('checking the top of the stack');const d=fpDist(cardFp(await flatWith(f.blob,rq)),ref);if(!alive())return;
-        if(d>(woke?30:55)){flog(`new card on top (${woke?'something moved over the stack · ':''}the picture there changed, d${Math.round(d)})`);fastCovered=woke&&wakeCover;wakeAt=0;newCard(true);bgFrames=[f]} // fastCovered: a card was seen sliding in and the view settled (counts a second copy of the same Energy)
-        else{if(woke){wakeAt=0;if(idleA&&wakeCover&&/^energy:/.test(fastLast))bumpEnergy(`looks the same after a card slid in, d${Math.round(d)}`);else flog(`something moved, same card on top (d${Math.round(d)})`)}
+      if(ref&&rq&&(idleA||fastTried)){stage('checking the top of the stack');const nfp=cardFp(await flatWith(f.blob,rq)),d=fpDist(nfp,ref);if(!alive())return;
+        const late=Date.now()-fastLastAt>900,isEn=/^energy:/.test(fastLast||''),mv=woke?` · motion ${wakeN}/${Math.round(wakeMax)} · ${Date.now()-wakeAt} ms after it settled`:'';
+        const again=woke&&idleA&&late&&d>=SAME_SHIFT&&d<=SAME_MAX&&!!fastLast&&!/^pick:/.test(fastLast); // the same picture, sitting only a little differently than the card that was added: another copy of it landed on top (a card you pick up and put back sits much more differently)
+        if(d>(woke?30:55)){flog(`new card on top (${woke?'something moved over the stack · ':''}the picture there changed, d${Math.round(d)}${mv})`);fastCovered=again?'copy':woke&&late&&wakeCover?'energy':'';wakeAt=0;newCard(true);cardAt=Date.now();bgFrames=[f]} // fastCovered: if this reads as the very same card again — 'copy': count it for any card · 'energy': count it for an Energy (another Energy of that type, whatever its picture)
+        else if(again&&!isEn){flog(`the top card sits a little differently (d${Math.round(d)}${mv}) — another copy? reading it to make sure`);fastCovered='copy';wakeAt=0;newCard(true);cardAt=Date.now();bgFrames=[f]}
+        else{if(woke){wakeAt=0;if(idleA&&isEn&&again){bumpSame(`it sits a little differently after a card slid in, d${Math.round(d)}${mv}`);fastLastFp=nfp}else flog(`something moved, same card on top (d${Math.round(d)}${mv})`)}
           if(idleA){if(snapQ)snapQ.t=Date.now();drop();return}f.res={};return}}
       else if(idleA){drop();return}}
+    if(fastMode&&!cardAt)cardAt=Date.now();
     stage('finding the card');f.P=fastMode?await prepareFast(f.blob,f.quad):await prepare(f.blob,null,f.quad);if(!alive())return;
     if(fastMode&&f.P.nq&&f.P.why.includes('locked to'))snapQ={q:f.P.nq,base:f.quad,t:Date.now()};
     f.fp=cardFp(f.P.canvas);if(fastMode){readThumb=f.th||null;readQ=f.thq||null;readNow=0;readNowAt=0;readFp=f.fp;readNQ=f.P.nq}
@@ -1470,7 +1488,7 @@ async function preRead(){ // read the sharpest unread backup while you're still 
       if(!alive()||!fastMode)return;
       if(c)fastAccept(c,src.fp,src.P.canvas,true);
       else if(fastOpts){const o=fastOpts;fastOpts=null;fastLast='pick:'+o.name;fastLastFp=f.fp;fastLastNQ=f.P.nq;fastClear=false;fastMoved=false;addPick(o)}
-      else{fastStuck=true;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;fastWhy=err?(/database|fetch|network|Failed/i.test(err.message||'')?'Can’t reach the card database':'That read failed'):'';if(!err)flog('couldn’t tell this card')}
+      else{fastStuck=true;cardAt=0;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;fastWhy=err?(/database|fetch|network|Failed/i.test(err.message||'')?'Can’t reach the card database':'That read failed'):'';if(!err)flog('couldn’t tell this card')}
       f.res={};return}
     stage('pre-read');const res=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true,noTess:!!NATIVE});if(!alive())return;f.res=res;
     const done=bgFrames.filter(x=>x.res),nums=done.map(x=>x.res.num&&x.res.num.n+'/'+x.res.num.tot).filter(Boolean),names=done.map(x=>x.res.name&&x.res.name.name).filter(Boolean);
@@ -1517,16 +1535,16 @@ async function fastCheck(){ // two quick reads that agree → tray; still unsure
     if(c&&fastMode)fastAccept(c,fp,canvas,true)}
   catch(e){console.warn('fast scan',e)}finally{fastBusy=false;fastNote=''}}
 function fastAccept(c,fp,canvas,fromRead){if(!fastMode)return;
-  if(fastLast===c.id){if(c.energy){if(fastCovered)bumpEnergy('read again after a card slid in');else flog('same Energy read again, not counted (no card was seen sliding in)')} // never the same card twice in a row (a flickering outline looks like a new card) — doubles: tap + in the tray. Energy cards are the exception: they are only counted
-    fastCovered=false;fastClear=false;fastLastFp=readFp||fp||fastLastFp;fastLastNQ=readNQ||fastLastNQ;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;coverN=0;settleN=0;return}
-  fastCovered=false;fastLast=c.id;fastLastFp=readFp||fp||null;fastLastNQ=readNQ;fastClear=false;fastPhotoTried=true;bgFrames=[];seen=null;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;coverN=0;settleN=0;{const dd=idxDist(fp,c);flog(`ADDED ${c.name} · ${c.setName} #${c.localId}${dd==null?'':' · its official picture: d'+Math.round(dd)}`)}
+  if(fastLast===c.id){if((fastCovered==='copy'||(fastCovered==='energy'&&c.energy))&&Date.now()-fastLastAt>900)bumpSame(fastCovered==='copy'?'another copy landed on top':'read again after a card slid in');else flog(`same ${c.energy?'Energy':'card'} read again, not counted (${fastCovered?'too soon after it was added':'it looks moved, not like a second copy dropped on top'})`);cardAt=0; // the same card counts again only when something was seen moving over the stack first (a flickering outline alone is not a new card)
+    fastCovered='';fastClear=false;fastLastFp=readFp||fp||fastLastFp;fastLastNQ=readNQ||fastLastNQ;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;coverN=0;settleN=0;return}
+  fastCovered='';fastLast=c.id;fastLastAt=Date.now();fastLastFp=readFp||fp||null;fastLastNQ=readNQ;fastClear=false;fastPhotoTried=true;bgFrames=[];seen=null;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;coverN=0;settleN=0;{const dd=idxDist(fp,c);flog(`ADDED ${c.name} · ${c.setName} #${c.localId}${dd==null?'':' · its official picture: d'+Math.round(dd)}${cardAt?` · ${((Date.now()-cardAt)/1000).toFixed(1)} s after it was noticed`:''}`);cardAt=0}
   const sure=fromRead&&c._strong;delete c._strong;
   if(sure&&lockQ){const q=lockQ.q;track={A:polyArea(q),cx:q.reduce((s,p)=>s+p.x,0)/4,cy:q.reduce((s,p)=>s+p.y,0)/4};save('cv.track',track)} // the next card should be about this size, or a little bigger
   addToTray(c);if(fp&&sure)learn(c,fp,'scan',canvas)} // only cards whose name AND number were read are remembered
 function newCard(inRead){fastQuick=0;fastOpts=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastWhy='';fastNote='';waitRef=null;waitQ=null;prevR=null;coverN=0;settleN=0;if(bgFrames.length){bgFrames=bgFrames.filter(x=>x.reading);seen=null}
   if(!inRead&&preBusy&&fastMode){preEpoch++;preBusy=false;setTimeout(preRead,50)}} // a read of the previous card is still running: its answer no longer counts
 // What the top card looks like, as a tiny picture: when that changes while we wait, a new card has been dropped on the stack
-let waitRef=null,waitN=0,waitBoost=0,lastThumb=null,lastThumbQ=null,lastThumbAt=0,waitQ=null,readQ=null,readNow=0,readNowAt=0,prevR=null,coverN=0,coverMax=0,coverStart=0,moveAt=0,settleN=0,wakeAt=0,wakeCover=false,wakeGrab=false,readThumb=null,readFp=null,readNQ=null,fastLastNQ=null,fastReadNQ=null,fastCovered=false;const WAIT_DIFF=10,tcv=document.createElement('canvas');tcv.width=16;tcv.height=22;
+let waitRef=null,waitN=0,waitBoost=0,lastThumb=null,lastThumbQ=null,lastThumbAt=0,waitQ=null,readQ=null,readNow=0,readNowAt=0,prevR=null,coverN=0,coverMax=0,coverStart=0,moveAt=0,settleN=0,wakeAt=0,wakeCover=false,wakeN=0,wakeMax=0,fastLastAt=0,cardAt=0,wakeGrab=false,readThumb=null,readFp=null,readNQ=null,fastLastNQ=null,fastReadNQ=null,fastCovered='';const WAIT_DIFF=10,SAME_SHIFT=18,SAME_MAX=42,tcv=document.createElement('canvas');tcv.width=16;tcv.height=22;
 function topThumb(sm,q,cx,cy,k,v){const xs=q.map(p=>(p.x*v.videoWidth-cx)*k),ys=q.map(p=>(p.y*v.videoHeight-cy)*k);let x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
   const ix=(x1-x0)*.14,iy=(y1-y0)*.1;x0+=ix;x1-=ix;y0+=iy;y1-=iy;if(x1-x0<8||y1-y0<8)return null;
   const g=tcv.getContext('2d',{willReadFrequently:true});g.drawImage(sm,x0,y0,x1-x0,y1-y0,0,0,16,22);const d=g.getImageData(0,0,16,22).data,o=new Float32Array(1056),m=[0,0,0];
@@ -1618,10 +1636,10 @@ function snapBorder(cv,src,quad){ // quad roughly on the card (±a border's widt
     return {quad:[map(x0,y0),map(x1,y0),map(x1,y1),map(x0,y1)],era,sides:best.n,dbg:`${era} n${best.n} sc${best.sc.toFixed(1)} grow${grow.toFixed(2)} cands ${cands.map(c=>c.length).join('/')}`}}
   finally{[f,t,H,Hi,sm,rect,rgb,lab].forEach(x=>x.delete())}}
 async function prepareFast(file,q){ // crop around the live outline (with plenty of wall around it), find the card by colour at higher resolution, flatten it
-  const bmp=await createImageBitmap(file),W=bmp.width,H=bmp.height,xs=q.map(p=>p.x*W),ys=q.map(p=>p.y*H);
+  const S=await frameSrc(file),W=S.W,H=S.H,xs=q.map(p=>p.x*W),ys=q.map(p=>p.y*H);
   let x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys);const pw=(x1-x0)*.6,ph=(y1-y0)*.6;
-  x0=Math.max(0,x0-pw);y0=Math.max(0,y0-ph);x1=Math.min(W,x1+pw);y1=Math.min(H,y1+ph);
-  const src=document.createElement('canvas');src.width=Math.round(x1-x0);src.height=Math.round(y1-y0);src.getContext('2d').drawImage(bmp,x0,y0,src.width,src.height,0,0,src.width,src.height);bmp.close?.();
+  x0=Math.max(S.ox,x0-pw);y0=Math.max(S.oy,y0-ph);x1=Math.min(S.x1,x1+pw);y1=Math.min(S.y1,y1+ph);
+  const src=document.createElement('canvas');src.width=Math.max(8,Math.round(x1-x0));src.height=Math.max(8,Math.round(y1-y0));src.getContext('2d').drawImage(S.img,x0-S.ox,y0-S.oy,src.width,src.height,0,0,src.width,src.height);S.close();
   const {cv}=await loadCV(),k=Math.min(1,760/Math.max(src.width,src.height)),sm=document.createElement('canvas');sm.width=Math.round(src.width*k);sm.height=Math.round(src.height*k);sm.getContext('2d').drawImage(src,0,0,sm.width,sm.height);
   let quad=null,why='used the live outline',era=null;try{const r=blobCard(cv,sm);if(r){quad=r.quad.map(p=>({x:p.x/k,y:p.y/k}));why='card found by its colour'}}catch(e){}
   if(!quad)quad=q.map(p=>({x:p.x*W-x0,y:p.y*H-y0}));
@@ -1629,9 +1647,9 @@ async function prepareFast(file,q){ // crop around the live outline (with plenty
   const out=document.createElement('canvas');out.width=CW;out.height=CH;warp(cv,src,quad,out);
   return {canvas:out,found:true,why,era,nq:quad.map(p=>({x:(p.x+x0)/W,y:(p.y+y0)/H})),frame:src,size:`${W}×${H}`,area:`${src.width}×${src.height}`}}
 async function flatWith(file,nq){ // flatten the very same spot of a frame that an earlier frame's card was found at
-  const bmp=await createImageBitmap(file),W=bmp.width,H=bmp.height,xs=nq.map(p=>p.x*W),ys=nq.map(p=>p.y*H);
-  const x0=Math.max(0,Math.floor(Math.min(...xs))-4),y0=Math.max(0,Math.floor(Math.min(...ys))-4),x1=Math.min(W,Math.ceil(Math.max(...xs))+4),y1=Math.min(H,Math.ceil(Math.max(...ys))+4);
-  const src=document.createElement('canvas');src.width=x1-x0;src.height=y1-y0;src.getContext('2d').drawImage(bmp,x0,y0,src.width,src.height,0,0,src.width,src.height);bmp.close?.();
+  const S=await frameSrc(file),W=S.W,H=S.H,xs=nq.map(p=>p.x*W),ys=nq.map(p=>p.y*H);
+  const x0=Math.max(S.ox,Math.floor(Math.min(...xs))-4),y0=Math.max(S.oy,Math.floor(Math.min(...ys))-4),x1=Math.min(S.x1,Math.ceil(Math.max(...xs))+4),y1=Math.min(S.y1,Math.ceil(Math.max(...ys))+4);
+  const src=document.createElement('canvas');src.width=Math.max(8,x1-x0);src.height=Math.max(8,y1-y0);src.getContext('2d').drawImage(S.img,x0-S.ox,y0-S.oy,src.width,src.height,0,0,src.width,src.height);S.close();
   const {cv}=await loadCV(),out=document.createElement('canvas');out.width=CW;out.height=CH;warp(cv,src,nq.map(p=>({x:p.x*W-x0,y:p.y*H-y0})),out);return out}
 function portraitQ(q){const xs=q.map(p=>p.x),ys=q.map(p=>p.y),w=Math.max(...xs)-Math.min(...xs),h=Math.max(...ys)-Math.min(...ys),a=w/h;return a>.55&&a<.88}
 function findCards(cv,sm){ // the biggest rectangle may be the scan box: keep looking inside it and collect upright card-shaped outlines
@@ -1726,7 +1744,7 @@ function energyCard(en,card,frame){const L=energyLook(card,frame),byC=energyType
 function trayFlash(html){const f=$('flash');f.innerHTML=html;f.classList.add('show');clearTimeout(f._t);f._t=setTimeout(()=>f.classList.remove('show'),1300)}
 function trayBeep(){try{navigator.vibrate?.(60)}catch(e){}
   try{const a=window._ac||(window._ac=new (window.AudioContext||window.webkitAudioContext)()),o=a.createOscillator(),g=a.createGain();o.frequency.value=1320;g.gain.value=.08;o.connect(g).connect(a.destination);o.start();o.stop(a.currentTime+.08)}catch(e){}}
-function bumpEnergy(why){const it=tray.find(x=>x.id===fastLast);if(!it)return;it.qty=(it.qty||1)+1;saveTray();flog(`+1 ${it.name} (now ×${it.qty}) · ${why}`);trayBeep();trayFlash(`＋1 ${esc(it.name)}<br><small>now ×${it.qty}</small>`)}
+function bumpSame(why){const it=tray.find(x=>x.id===fastLast);if(!it)return;it.qty=(it.qty||1)+1;saveTray();fastLastAt=Date.now();cardAt=0;flog(`+1 ${it.name} (now ×${it.qty}) · ${why}`);trayBeep();trayFlash(`＋1 ${esc(it.name)}<br><small>now ×${it.qty}</small>`)}
 async function fastResolve(r){ // name and/or number → the one card it must be, or null (several printings wait in fastOpts)
   const strong=c=>{if(c&&r.num&&sameNum(c.localId,r.num.n)&&(!r.name||nameOk(c,r.name.k)))c._strong=true;return c}; // name and number both agree → safe to learn from
   if(load('cv.fastSet',''))return strong(await resolveFast(r.name,r.num)); // set locked: only that set
@@ -1846,7 +1864,7 @@ async function liveLoop(){
           else{const th=topThumb(sm,waitQ,cx,cy,k,v);if(th){const d=thumbDiff(th,waitRef),still=!!(q&&steady&&prevR&&thumbDiff(th,prevR)<7);if(!still)moveAt=Date.now();
               if(d>14){if(!coverN)coverStart=Date.now();coverN++;coverMax=Math.max(coverMax,d)} // something is over that spot: a hand, or the next card sliding in
               settleN=still?settleN+1:0;
-              if(settleN>=2&&(coverN>=1||d>WAIT_DIFF)){wakeAt=Date.now();wakeCover=coverN>=2||coverMax>=22;coverN=0;coverMax=0;settleN=0;waitRef=th;wakeGrab=true;bgLast=0} // it has settled: check a fresh frame right now
+              if(settleN>=2&&(coverN>=1||d>WAIT_DIFF)){wakeAt=Date.now();wakeCover=coverN>=2||coverMax>=22;wakeN=coverN;wakeMax=coverMax;coverN=0;coverMax=0;settleN=0;waitRef=th;wakeGrab=true;bgLast=0} // it has settled: check a fresh frame right now
               prevR=th}}}
         else{coverN=0;coverMax=0;settleN=0}}
       const locked=fastMode&&snapQ&&q&&Date.now()-snapQ.t<5000&&quadDist(snapQ.base,q)<.04;if(!locked&&snapQ&&(!q||Date.now()-snapQ.t>5000))snapQ=null;
@@ -1860,7 +1878,7 @@ async function liveLoop(){
     catch(e){ // one bad frame must never stop the live view for good
       errN++;const m=String(e&&e.message||e).slice(0,90);if(Date.now()-errAt>5000){errAt=Date.now();console.warn('live view',e);if(fastMode)flog(`live view hiccup (${m}) — carrying on`)}
       if(errN>=12)$('camst').textContent='The scanner hit a problem — close the camera and open it again'}
-    liveT=setTimeout(tick,errN>=12?1000:150)};
+    liveT=setTimeout(tick,errN>=12?1000:fastMode&&(coverN>0||Date.now()-moveAt<600)?70:150)};
   tick();
 }
 function setupZoom(tr){ // camera zoom (if the phone allows it) makes far-away cards bigger and sharper
@@ -1874,7 +1892,7 @@ function camErr(m){const e=$('camerr');e.innerHTML=m;e.style.display='block';$('
 async function startCam(fast){
   keepOn('cam',true);
   fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastWhy='';fastNote='';noCardN=0;unsteadyN=0;
-  preEpoch++;preBusy=false;bgBusy=false;shooting=false;$('shoot').disabled=false;waitRef=null;waitQ=null;readThumb=null;readQ=null;waitN=0;waitBoost=0;lastThumb=null;prevR=null;coverN=0;settleN=0;wakeAt=0;wakeGrab=false;fastCovered=false;readThumb=null; // a read left over from the last time the camera was open must not block this one
+  preEpoch++;preBusy=false;bgBusy=false;fastLastAt=0;cardAt=0;shooting=false;$('shoot').disabled=false;waitRef=null;waitQ=null;readThumb=null;readQ=null;waitN=0;waitBoost=0;lastThumb=null;prevR=null;coverN=0;settleN=0;wakeAt=0;wakeGrab=false;fastCovered='';readThumb=null; // a read left over from the last time the camera was open must not block this one
 $('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
@@ -1917,7 +1935,7 @@ async function shoot(){
   if(!blob){const cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;cv.getContext('2d').drawImage(v,0,0);
     blob=await timeout(new Promise(r=>cv.toBlob(r,'image/jpeg',.95)),6000,'Saving the photo');info+=`used video frame ${v.videoWidth}×${v.videoHeight}`}
   if(hint)info+=' · live outline locked';
-  extras=bgFrames.filter(f=>Date.now()-f.t<10000);bgFrames=[];seen=null;
+  extras=bgFrames.filter(f=>Date.now()-f.t<10000&&f.blob instanceof Blob);bgFrames=[];seen=null;
   }catch(e){blob=null;console.warn('shoot',e);toast('Couldn’t take the photo — try again')}
   finally{$('shoot').disabled=false;shooting=false}
   if(!blob){$('camst').textContent='';return}
