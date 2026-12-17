@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.24</small>
+        <small class="ver" id="ver">v0.0.25</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -256,7 +256,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.24'; // bump on every change
+const VERSION='v0.0.25'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -651,6 +651,7 @@ function detectQuad(cv,src,maxSide,frame,plain){ // frame (optional): the yellow
       const area=da*db/(w*h);cov/=4;if(!ok||area<.08||cov<.5)continue;
       // cards are shot upright: a sideways outline is usually half a card (art box to bottom edge)
       const xs=P.map(p=>p.x),ys=P.map(p=>p.y),upright=(Math.max(...ys)-Math.min(...ys))>=(Math.max(...xs)-Math.min(...xs))*.95;
+      if(FR&&!upright)continue;
       const bq=border(P);if(bq<.15)continue;
       const score=area*cov**3*(.5+mins)*(upright?1:.3)*bq,fit=FR?iou(Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)):0;
       if(FR&&upright&&cov>=.6&&mins>=.4)cands.push({score,o:[a0,a1,b0,b1],cov,area,bq,th,A,B,fit,r});
@@ -740,6 +741,37 @@ function warp(cv,src,quad,out){
     f=cv.matFromArray(4,1,cv.CV_32FC2,P.flatMap(p=>[p.x*S,p.y*S])),t=cv.matFromArray(4,1,cv.CV_32FC2,[0,0,CW,0,CW,CH,0,CH]),M=cv.getPerspectiveTransform(f,t);
   cv.warpPerspective(bm,dm,M,new cv.Size(CW,CH),cv.INTER_CUBIC);cv.imshow(out,dm);[bm,dm,f,t,M].forEach(x=>x.delete());
 }
+function plainCard(cv,src){ // A card lying on a PLAIN background (cloth, table, mat). The background is what the edge of the picture shows; the card is the one big,
+  // card-shaped, solid patch that is not background. → {quad (src pixels), area, asp, fill} or null (busy background, card in a hand: use the line finder)
+  const sc=Math.min(1,640/Math.max(src.width,src.height)),w=Math.round(src.width*sc),h=Math.round(src.height*sc),sm=document.createElement('canvas');sm.width=w;sm.height=h;
+  const g=sm.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(src,0,0,w,h);
+  const m=cv.imread(sm),rgb=new cv.Mat(),lab=new cv.Mat(),mask=new cv.Mat(h,w,cv.CV_8UC1),cs=new cv.MatVector(),hi=new cv.Mat();
+  try{cv.cvtColor(m,rgb,cv.COLOR_RGBA2RGB);cv.GaussianBlur(rgb,rgb,new cv.Size(5,5),0);cv.cvtColor(rgb,lab,cv.COLOR_RGB2Lab);const d=lab.data;
+    const med=a=>{a.sort((p,q)=>p-q);return a[a.length>>1]},mg=Math.max(3,Math.round(Math.min(w,h)*.035)),L=[],A=[],B=[];
+    for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2)if(x<mg||y<mg||x>=w-mg||y>=h-mg){const i=(y*w+x)*3;L.push(d[i]);A.push(d[i+1]);B.push(d[i+2])}
+    const n=L.length,L0=med(L.slice()),A0=med(A.slice()),B0=med(B.slice()),madL=med(L.map(v=>Math.abs(v-L0))),madC=med(A.map((v,i)=>Math.hypot(v-A0,B[i]-B0)));
+    if(n<40||madL>22||madC>10)return null; // the edge of the picture is not one plain background
+    const tL=Math.max(30,4*madL+14),tC=Math.max(13,4*madC+7),md=mask.data;
+    for(let i=0,k=w*h;i<k;i++){const dl=Math.abs(d[i*3]-L0),da=d[i*3+1]-A0,db=d[i*3+2]-B0;md[i]=(dl>tL||da*da+db*db>tC*tC)?255:0}
+    const ks=Math.max(5,Math.round(Math.max(w,h)*.02)|1),k1=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(ks,ks)),k2=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(5,5));
+    cv.morphologyEx(mask,mask,cv.MORPH_CLOSE,k1);cv.morphologyEx(mask,mask,cv.MORPH_OPEN,k2);k1.delete();k2.delete();
+    cv.findContours(mask,cs,hi,cv.RETR_EXTERNAL,cv.CHAIN_APPROX_NONE);let best=null;
+    for(let i=0;i<cs.size();i++){const c=cs.get(i),a=cv.contourArea(c);
+      if(a>=w*h*.05&&a<=w*h*.93){const r=cv.minAreaRect(c),rw=Math.min(r.size.width,r.size.height),rh=Math.max(r.size.width,r.size.height),asp=rw/Math.max(1,rh),fill=a/Math.max(1,rw*rh),bb=cv.boundingRect(c),
+          touch=(bb.x<=1)+(bb.y<=1)+(bb.x+bb.width>=w-1)+(bb.y+bb.height>=h-1);
+        if(asp>=.6&&asp<=.82&&fill>=.86&&touch<2&&(!best||a>best.a)){const pts=[];for(let j=0;j<c.data32S.length;j+=2)pts.push([c.data32S[j],c.data32S[j+1]]);best={a,box:cv.RotatedRect.points(r).map(p=>[p.x,p.y]),rw,asp,fill,pts}}}
+      c.delete()}
+    if(!best)return null;
+    // each side: a straight line through the outline points that lie along it (the rounded corners left out), so a tilted or slanted card fits too
+    const lines=[];for(let i=0;i<4;i++){const p=best.box[i],q=best.box[(i+1)%4],dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy)||1,ux=dx/len,uy=dy/len,nx=-uy,ny=ux,sel=[];
+      for(const [x,y] of best.pts){const t=(x-p[0])*ux+(y-p[1])*uy,dd=Math.abs((x-p[0])*nx+(y-p[1])*ny);if(dd<.05*best.rw&&t>.12*len&&t<.88*len)sel.push([x,y])}
+      if(sel.length<8){lines.push([p[0],p[1],ux,uy]);continue}
+      let mx=0,my=0;for(const [x,y] of sel){mx+=x;my+=y}mx/=sel.length;my/=sel.length;let sxx=0,sxy=0,syy=0;for(const [x,y] of sel){sxx+=(x-mx)*(x-mx);sxy+=(x-mx)*(y-my);syy+=(y-my)*(y-my)}
+      const ang=.5*Math.atan2(2*sxy,sxx-syy);lines.push([mx,my,Math.cos(ang),Math.sin(ang)])}
+    const ix=(a,b)=>{const det=a[2]*-b[3]+b[2]*a[3];if(Math.abs(det)<1e-6)return null;const t=((b[0]-a[0])*-b[3]+b[2]*(b[1]-a[1]))/det;return {x:(a[0]+t*a[2])/sc,y:(a[1]+t*a[3])/sc}};
+    let Q=[0,1,2,3].map(i=>ix(lines[(i+3)%4],lines[i]));if(Q.some(p=>!p||p.x<-src.width*.05||p.y<-src.height*.05||p.x>src.width*1.05||p.y>src.height*1.05))Q=best.box.map(p=>({x:p[0]/sc,y:p[1]/sc}));
+    return {quad:Q,area:best.a/(w*h),asp:best.asp,fill:best.fill}}
+  finally{[m,rgb,lab,mask,hi].forEach(x=>x.delete());cs.delete()}}
 function darkShare(c){const o=document.createElement('canvas');o.width=60;o.height=84;const g=o.getContext('2d',{willReadFrequently:true});g.drawImage(c,0,0,60,84);
   const d=g.getImageData(0,0,60,84).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i]*.3+d[i+1]*.59+d[i+2]*.11<40)n++;return n/(60*84)}
 async function flatten(src,fallback,hint,lined){ // lined: the yellow frame the card was lined up in (src pixels), if any
@@ -750,15 +782,31 @@ async function flatten(src,fallback,hint,lined){ // lined: the yellow frame the 
   let cv;try{cv=(await loadCV()).cv}catch(e){return plain('edge finder failed to load')}
   let r=null;try{r=detectCard(cv,src,900,lined)}catch(e){}
   const qa=q=>Math.abs(q.reduce((t,p,i)=>{const n=q[(i+1)%4];return t+p.x*n.y-n.x*p.y},0))/2;
+  const bbx=q=>{const xs=q.map(p=>p.x),ys=q.map(p=>p.y);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]},
+    iouB=(a,b)=>{const iw=Math.min(a[2],b[2])-Math.max(a[0],b[0]),ih=Math.min(a[3],b[3])-Math.max(a[1],b[1]);if(iw<=0||ih<=0)return 0;const i=iw*ih;return i/((a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-i)},
+    inside=(a,b)=>{const iw=Math.min(a[2],b[2])-Math.max(a[0],b[0]),ih=Math.min(a[3],b[3])-Math.max(a[1],b[1]);return iw>0&&ih>0?iw*ih/((a[2]-a[0])*(a[3]-a[1])):0}, // share of a that lies in b
+    tall=q=>{const o=bbx(q);return (o[3]-o[1])>=(o[2]-o[0])*1.05};
+  const cam=!!(fallback||hint); // taken in the app's camera: the card is upright in the frame, so a sideways outline is only ever a piece of a card
+  if(cam&&r&&!tall(r.quad))r=null;if(cam&&hint&&!tall(hint))hint=null;
+  // a card on a plain background (cloth, table): the patch that is not background is the card — sturdier than lines on dark cloth and on holo cards
+  let pc=null;try{pc=plainCard(cv,src)}catch(e){}
+  if(pc&&cam&&!tall(pc.quad))pc=null;
+  if(pc){const a=bbx(pc.quad),b=r?bbx(r.quad):null;
+    const keepR=r&&(((r.inCase||r.framed||r.nested)&&inside(b,a)>.9)||iouB(a,b)>=.85||(inside(a,b)>.9&&qa(pc.quad)/qa(r.quad)>=.8)); // the line finder already has the card (or the card inside its case): keep its finer edges
+    if(!keepR)r={quad:pc.quad,area:pc.area,cov:pc.fill,bq:0,plain:true}}
+  if(!fallback&&!hint&&!(r&&r.plain)&&(!r||r.area<.22||!tall(r.quad))){ // a photo from Albums with a busy background and no clear card: people put the card in the middle — look there again, without the clutter around it
+    const tallPic=src.height>src.width*1.5,cx0=tallPic?0:Math.round(src.width*.05),cy0=Math.round(src.height*(tallPic?.12:.07)),cw0=src.width-2*cx0,ch0=Math.round(src.height*(tallPic?.68:.86)),c0=document.createElement('canvas');c0.width=cw0;c0.height=ch0;c0.getContext('2d').drawImage(src,cx0,cy0,cw0,ch0,0,0,cw0,ch0);
+    let r2=null;try{r2=detectCard(cv,c0,900)}catch(e){}
+    if(r2&&tall(r2.quad)){const a2=r2.area*cw0*ch0/(src.width*src.height);if(!r||!tall(r.quad)||a2>r.area*1.3)r={...r2,quad:r2.quad.map(p=>({x:p.x+cx0,y:p.y+cy0})),area:a2,mid:true}}}
   const tries=[];
-  if(r)tries.push([r.quad,`${r.framed?'card found in the frame, inside a case':r.nested||r.inCase?'card found inside a case/sleeve':'card found'} (${Math.round(r.area*100)}% of area, edges ${Math.round(r.cov*100)}% visible, border ${Math.round((r.bq||0)*100)}%)`]);
+  if(r)tries.push([r.quad,r.plain?`card found on a plain background (${Math.round(r.area*100)}% of area, ${Math.round(r.cov*100)}% solid)`:`${r.framed?'card found in the frame, inside a case':r.nested||r.inCase?'card found inside a case/sleeve':r.mid?'card found in the middle of the photo':'card found'} (${Math.round(r.area*100)}% of area, edges ${Math.round(r.cov*100)}% visible, border ${Math.round((r.bq||0)*100)}%)`]);
   if(hint)tries.push([hint,'used the outline locked in the live camera']);
   // when the still photo and the live outline disagree, trust whichever looks more like a card
-  if(r&&hint&&!r.nested&&!r.framed&&!r.inCase&&(qa(r.quad)<qa(hint)*.75||quadDist(r.quad,hint)>Math.sqrt(qa(hint))*.12)&&(r.bq||0)<.3)tries.reverse();
+  if(r&&hint&&!r.nested&&!r.framed&&!r.inCase&&!r.plain&&qa(r.quad)<qa(hint)*.75&&(r.bq||0)<.3)tries.reverse(); // (only when the photo's outline is clearly SMALLER than the live one: a bigger one from the sharp photo is the whole card, the live one was a piece)
   const bad=[];
   for(const [q,why] of tries){warp(cv,src,q,out);const dk=darkShare(out);
     if(dk<.55){let why2=why;
-      if(!(r&&(r.nested||r.inCase))){ // the outline may be a case: look for a card inside the flattened area
+      if(!(r&&(r.nested||r.inCase||r.plain))){ // the outline may be a case: look for a card inside the flattened area
         let r2=null;try{r2=detectCard(cv,out,700,null,true)}catch(e){}
         if(r2){const ra=polyArea(r2.quad)/(CW*CH),xs=r2.quad.map(p=>p.x),cx=(Math.max(...xs)+Math.min(...xs))/2;
           if(ra>.4&&ra<.8&&Math.abs(cx-CW/2)<CW*.1&&(r2.bq||0)>=.2){const o2=document.createElement('canvas');o2.width=CW;o2.height=CH;warp(cv,out,r2.quad,o2);
@@ -1870,7 +1918,8 @@ async function liveLoop(){
       let q=null;
       if(fastMode){const toN=p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight});_cv=cv;
         let bc=null;try{bc=blobCard(cv,sm)}catch(e){}if(bc){q=bc.quad.map(toN)}else{const cs=findCards(cv,sm).map(c=>({q:c.q.map(toN),ar:c.ar,busy:c.busy,band:c.band})),pk=pickBoxCard(cs);q=pk?pk.q:null;if(window._dbgc)console.info('FAST cands',cs.map(c=>c.ar.toFixed(3)+'b'+(c.band!=null?c.band.toFixed(3):'-')+(c.busy!=null?'/'+c.busy.toFixed(3):'')).join(','),'pick',pk&&pk.ar.toFixed(3))}}
-      else{let r=null;try{r=detectQuad(cv,sm,480)}catch(e){} // live preview: plain outline (case check runs on the full-res photo)
+      else{let r=null;try{r=detectQuad(cv,sm,480)}catch(e){}if(r&&!portraitQ(r.quad))r=null; // a sideways outline is a piece of a card, never the card: don't lock onto it
+        // live preview: plain outline (case check runs on the full-res photo)
         q=r&&r.area>.1?r.quad.map(p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight})):null}
       liveHist.push(q);if(liveHist.length>3)liveHist.shift();
       const steady=q&&liveHist.length===3&&liveHist.every(h=>h&&quadDist(h,q)<.035);
