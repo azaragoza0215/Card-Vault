@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.26</small>
+        <small class="ver" id="ver">v0.0.27</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -256,7 +256,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.26'; // bump on every change
+const VERSION='v0.0.27'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -528,19 +528,53 @@ function nativeOcr(canvas,maxW){ // → {text, lines:[{t,x0,y0,x1,y1}] (position
       if(k<1){c=document.createElement('canvas');c.width=Math.round(canvas.width*k);c.height=Math.round(canvas.height*k);c.getContext('2d').drawImage(canvas,0,0,c.width,c.height)}
       const id=++natSeq;natWait[id]=res;setTimeout(()=>{if(natWait[id]){delete natWait[id];res(null)}},5000);
       NATIVE.ocr(id,c.toDataURL('image/jpeg',.88).split(',')[1])}catch(e){res(null)}})}
-async function readCardNative(card,dict,need,opt){ // one read of the whole flattened card: the name is on the top lines, the number on the bottom ones
-  const r=await nativeOcr(card,1100);if(!r||!r.lines)return null;
-  const L=r.lines.filter(l=>l.t&&l.y0!=null).map(l=>({t:l.t,x:(l.x0+l.x1)/2,y:(l.y0+l.y1)/2})).sort((a,b)=>a.y-b.y||a.x-b.x);
-  if(dbg&&!(opt&&opt.quiet))dbg.items.push({label:`App text reader (${r.ms} ms)`+dbgTag,img:thumb(card),text:L.map(l=>`${Math.round(l.y*100)}%  ${l.t}`).join('\n')||'(nothing)'});
-  let name=null,num=null;
-  if(need.name)for(const top of [.14,.2,.3]){const t=L.filter(l=>l.y<top).map(l=>l.t).join('\n'),n=t&&snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break}
-  if(need.num){for(const bot of [.88,.8]){for(const l of L.filter(l=>l.y>bot)){num=parseNum(l.t);if(num)break}if(num)break}
+function rowsOf(lines){ // pieces printed side by side come back separately ("BASIC Hisuian" · "GoodraV220"): put each printed row back together, left to right
+  const L=(lines||[]).filter(l=>l&&l.t&&l.y0!=null).sort((a,b)=>(a.y0+a.y1)-(b.y0+b.y1)),rows=[];
+  for(const l of L){const h=l.y1-l.y0;let hit=null;
+    for(const r of rows){const ov=Math.min(r.ref.y1,l.y1)-Math.max(r.ref.y0,l.y0);if(ov>=.5*Math.min(h,r.ref.y1-r.ref.y0)){hit=r;break}}
+    if(hit){hit.p.push(l);if(h>hit.ref.y1-hit.ref.y0)hit.ref=l}else rows.push({p:[l],ref:l})}
+  return rows.map(r=>{r.p.sort((a,b)=>a.x0-b.x0);return {t:r.p.map(x=>x.t).join(' '),y:(r.ref.y0+r.ref.y1)/2}}).sort((a,b)=>a.y-b.y)}
+function punchUp(c){ // grey and stretched to full contrast: small outlined digits on foil stand out
+  const o=document.createElement('canvas');o.width=c.width;o.height=c.height;const g=o.getContext('2d',{willReadFrequently:true});g.drawImage(c,0,0);
+  const id=g.getImageData(0,0,o.width,o.height),d=id.data,n=o.width*o.height,L=new Uint8Array(n),h=new Uint32Array(256);
+  for(let i=0;i<n;i++){const v=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8;L[i]=v;h[v]++}
+  let lo=0,hi=255,acc=0;for(let i=0;i<256;i++){acc+=h[i];if(acc>=n*.02){lo=i;break}}acc=0;for(let i=255;i>=0;i--){acc+=h[i];if(acc>=n*.02){hi=i;break}}
+  const k=255/Math.max(30,hi-lo);for(let i=0;i<n;i++){const v=Math.max(0,Math.min(255,(L[i]-lo)*k));d[i*4]=d[i*4+1]=d[i*4+2]=v}
+  g.putImageData(id,0,0);return o}
+function pickNum(seen){ // several looks at the set number: two that agree win; otherwise the usual slip is a dropped digit, so the longer number in the same set wins
+  if(!seen.length)return null;const key=x=>x.n+'/'+x.tot,cnt={};for(const x of seen)cnt[key(x)]=(cnt[key(x)]||0)+1;
+  const two=seen.filter(x=>cnt[key(x)]>=2);if(two.length)return two[two.length-1];
+  const tc={};for(const x of seen)tc[x.tot]=(tc[x.tot]||0)+1;const tot=Object.keys(tc).sort((a,b)=>tc[b]-tc[a])[0],same=seen.filter(x=>x.tot===tot);
+  return same.reduce((b,x)=>String(x.n).length>=String(b.n).length?x:b)}
+let nativeAt=0; // when the app's reader last answered
+async function readCardNative(card,dict,need,opt){ // one read of the whole flattened card: the name is on the top rows, the number on the bottom ones
+  opt=opt||{};const r=await nativeOcr(card,1100);if(!r||!r.lines)return null;nativeAt=Date.now();
+  const L=r.lines.filter(l=>l.t&&l.y0!=null).map(l=>({t:l.t,x:(l.x0+l.x1)/2,y:(l.y0+l.y1)/2})).sort((a,b)=>a.y-b.y||a.x-b.x),R=rowsOf(r.lines);
+  if(dbg&&!opt.quiet)dbg.items.push({label:`App text reader (${r.ms} ms)`+dbgTag,img:thumb(card),text:L.map(l=>`${Math.round(l.y*100)}%  ${l.t}`).join('\n')||'(nothing)'});
+  let name=null,num=null,side='',reg=regionIn(R.filter(l=>l.y<.2).map(l=>l.t).join(' '));
+  if(need.name)for(const top of [.14,.2,.3]){const t=R.filter(l=>l.y<top).map(l=>l.t).join('\n'),n=t&&snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break}
+  if(need.num){for(const bot of [.88,.8]){for(const l of L.filter(l=>l.y>bot)){num=parseNum(l.t);if(num){side=l.x<.5?'left':'right';break}}if(num)break}
     if(!num)num=parseNum(L.filter(l=>l.y>.8).map(l=>l.t).join(' '))}
-  let more='';const look=async(x0,y0,x1,y1,lab)=>{const c=region(card,x0,y0,x1,y1,1,false,false),b=await nativeOcr(c,1600);if(!b)return '';
-    if(dbg&&!(opt&&opt.quiet))dbg.items.push({label:`App text reader · ${lab} (${b.ms} ms)`+dbgTag,img:thumb(c),text:b.text||'(nothing)'});more+=' '+(b.text||'');return b.text||''};
-  if(need.num&&!num){const t=await look(0,.84,1,1,'bottom strip, closer');for(const l of t.split(/\n+/)){num=parseNum(l);if(num)break}if(!num)num=parseNum(t)} // small print: read the strip again at full size
-  if(need.name&&!(name&&name.sim>=.7)){const t=await look(0,0,1,.16,'top strip, closer'),n=t&&snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n}
-  return {num,numText:(r.text||'')+more,name:name&&name.sim>=.7?name:null,raw:((r.text||'')+more).replace(/\s+/g,' ').trim(),native:true}}
+  let more='',alts=[];
+  const zoom=async(x0,y0,x1,y1,k)=>{let c=null;if(opt.hi){try{c=await opt.hi(x0,y0,x1,y1,k)}catch(e){}} // a closer look: cut from the photo itself when there is one (more detail than the flattened card, and a little beyond its edges)
+    if(!c){const a=Math.max(0,x0),b=Math.max(0,y0),e=Math.min(1,x1),f=Math.min(1,y1),kk=Math.min(k,2);c=document.createElement('canvas');c.width=Math.round((e-a)*card.width*kk);c.height=Math.round((f-b)*card.height*kk);
+      const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(card,a*card.width,b*card.height,(e-a)*card.width,(f-b)*card.height,0,0,c.width,c.height)}
+    return c};
+  const look=async(c,lab)=>{const b=await nativeOcr(c,1700);if(!b)return null;if(dbg&&!opt.quiet)dbg.items.push({label:`App text reader · ${lab} (${b.ms} ms)`+dbgTag,img:thumb(c),text:b.text||'(nothing)'});more+=' '+(b.text||'');return b};
+  const numIn=b=>{if(!b)return null;for(const l of (b.text||'').split(/\n+/)){const n=parseNum(l);if(n)return n}return parseNum(b.text||'')};
+  if(need.num&&(!num||opt.careful)){ // the set number is the smallest print on the card: look at its corner again, enlarged
+    const seen=num?[num]:[],agreed=()=>{const k={};for(const x of seen){const q=x.n+'/'+x.tot;k[q]=(k[q]||0)+1;if(k[q]>=2)return true}return false};
+    for(const sd of side==='right'?['right','left']:['left','right']){
+      const c=await zoom(...(sd==='left'?[-.04,.84,.62,1.1]:[.38,.84,1.04,1.1]),2.2),n1=numIn(await look(c,`bottom ${sd}, enlarged`));if(n1)seen.push(n1);
+      if(agreed())break;if(opt.fast){if(seen.length)break;continue}
+      const n2=numIn(await look(punchUp(c),`bottom ${sd}, enlarged, high contrast`));if(n2)seen.push(n2);
+      if(seen.length)break}
+    const pick=pickNum(seen);if(pick&&num&&(pick.n!==num.n||pick.tot!==num.tot)&&dbg&&!opt.quiet)dbg.notes.push(`Set number: first read ${num.n}/${num.tot}, enlarged looks say ${pick.n}/${pick.tot} — going with ${pick.n}/${pick.tot}`);
+    num=pick||num;alts=seen.filter(x=>num&&(x.n!==num.n||x.tot!==num.tot))}
+  if(need.name&&!(name&&name.sim>=.7)){const b=await look(await zoom(-.06,-.14,1.06,.2,1.5),'top of the card, wider'),t=b?rowsOf(b.lines).map(x=>x.t).join('\n')||b.text||'':'',n=t&&snapName(t,dict);
+    if(n&&(!name||n.sim>name.sim))name=n;reg=reg||regionIn(t)}
+  if(name&&reg)name=regionUp(name,reg,dict);
+  return {num,numText:(r.text||'')+more,name:name&&name.sim>=.7?name:null,raw:((r.text||'')+more).replace(/\s+/g,' ').trim(),native:true,region:reg,alts}}
 const lazyTess={async setParameters(...a){return (await realTess()).setParameters(...a)},async recognize(...a){return (await realTess()).recognize(...a)}}; // in the app the built-in reader is only loaded if the native one comes up empty
 function loadTess(){return NATIVE?Promise.resolve(lazyTess):realTess()}
 const awakeWhy=new Set();function keepOn(why,on){on?awakeWhy.add(why):awakeWhy.delete(why);try{NATIVE&&NATIVE.keepAwake&&NATIVE.keepAwake(awakeWhy.size>0)}catch(e){}}
@@ -563,11 +597,32 @@ const norm=s=>s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[
 function lev(a,b){if(a===b)return 0;const m=a.length,n=b.length;if(!m)return n;if(!n)return m;let p=new Uint16Array(n+1),q=new Uint16Array(n+1);for(let j=0;j<=n;j++)p[j]=j;
   for(let i=1;i<=m;i++){q[0]=i;for(let j=1;j<=n;j++)q[j]=Math.min(p[j]+1,q[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));[p,q]=[q,p]}return p[n]}
 // best dictionary name found inside OCR text; returns {name,sim}
-function snapName(text,dict){ // the real name is on the top line; skip 'Evolves from X' / 'Put X on…' text
+const REGIONS=['Alolan','Galarian','Hisuian','Paldean'];
+function regionWord(w){const k=norm(String(w).replace(/[1|]/g,'l').replace(/0/g,'o'));if(k.length<5||k.length>9||/\d/.test(k))return null; // a region word in front of a name, even slightly misread ("Hsuian", "Hisaian")
+  for(const R of REGIONS){const r=R.toLowerCase();if(Math.abs(k.length-r.length)<=1&&lev(k,r)<=(r.length<=6?1:2))return R}return null}
+function regionIn(text){for(const w of String(text||'').split(/[^A-Za-zÀ-ÿ0-9|]+/)){const R=w.length>=5&&regionWord(w);if(R)return R}return null}
+function nameLine(l){ // the name line as a reader hands it over: a stage label in front, the HP number and type symbol behind, the V / GX mark glued on ("BASIC Hsuian GoodraV220GO") → "Hisuian Goodra V"
+  let s=l.replace(/\b(BAS[I1l][CGO0]|STAGE\s?[12Il]?)\b/g,' ');
+  s=s.replace(/^(.*?[A-Za-zÀ-ÿ]{2}.*?)\s*(?:H[Pp]\s*)?\d{2,}.*$/,'$1').replace(/([a-zé\s])HP\s*$/,'$1'); // everything from the HP number on is not the name
+  s=s.replace(/([a-zé])(VSTAR|VMAX|V-UNION|GX|EX|V)(?![A-Za-z])/g,'$1 $2');
+  s=s.split(/(\s+)/).map(w=>(/^[A-Za-zÀ-ÿ01|]{5,9}$/.test(w)&&regionWord(w))||w).join('');
+  return s.replace(/\s+/g,' ').trim()}
+const RULES_W=/\b(your|opponent'?s?|this|damage|turn|takes|does|during|their|you|flip|coin|discard|draw|search|shuffle|attach|attached|when|may|more|less|each|into|onto|that|then|prize|knocked|cards?)\b/gi;
+function rulesText(l){if(l.trim().split(/\s+/).length<5)return false;const m=l.match(RULES_W);return !!m&&m.length>=2} // a sentence from an attack or the rule box is never the card's name
+function regionUp(b,R,dict){ // "Hisuian" printed small in front of "Goodra": when that regional card exists, that is the card
+  if(!b||!R)return b;const want=R.toLowerCase()+b.k;if(b.k.startsWith(R.toLowerCase()))return b;
+  let exact=null,any=false;for(const n of dict){const k=norm(n);if(k===want){exact=n;break}if(k.startsWith(want))any=true}
+  return exact?{...b,name:exact,k:want,region:R}:any?{...b,name:R+' '+b.name,k:want,region:R}:b}
+function snapName(text,dict,opt){ // the real name is on the top line; skip 'Evolves from X' / 'Put X on…' text · opt.top: a whole photo's text, where only the first lines can be the name
   text=text.replace(/(evolves|evolve|volves)?\s*fro?m\s*[A-Za-zÀ-ÿ'.-]+/gi,' ').replace(/put\s+\S+\s+on\s+the.*$/gim,' ');
-  const lines=text.split(/\n+/).filter(l=>l.trim());
-  if(lines.length>1){let best=null,i=0;for(const l of lines){const r=snapLine(l,dict);if(r&&r.sim>=.75)return r;if(r){r.sc-=i*.1;if(!best||r.sc>best.sc)best=r}i++}return best}
-  return snapLine(text,dict);
+  let lines=text.split(/\n+/).filter(l=>l.trim());
+  if(opt&&opt.top&&lines.length>3)lines=lines.slice(0,Math.max(3,Math.ceil(lines.length*.35)));
+  if(lines.length>1)lines=lines.filter(l=>!rulesText(l));
+  const one=l=>{let b=snapLine(l,dict);const v=nameLine(l);if(v&&v!==l){const r=snapLine(v,dict);if(r&&(!b||r.sc>b.sc))b=r}return b};
+  let best=null;
+  if(lines.length>1){let i=0;for(const l of lines){const r=one(l);if(r&&r.sim>=.75){best=r;break}if(r){r.sc-=i*.1;if(!best||r.sc>best.sc)best=r}i++}}
+  else if(lines.length)best=one(lines[0]);
+  return regionUp(best,regionIn(lines.join(' ')),dict);
 }
 const LABELS=new Set(['resistance','weakness','retreat','ability','basic','trainer','supporter','stadium','energy','pokemon','item','stage','stage1','stage2','illus','weaknessresistance','resistanceretreat','weaknessresistanceretreat']); // printed on every card: never a name by themselves ('resistance' is not "Resistance Gym")
 function snapLine(text,dict){
@@ -578,8 +633,10 @@ function snapLine(text,dict){
   let best=null;
   for(const name of dict){const k=norm(name),L=k.length;if(L<3)continue;
     let hit=0;for(let i=0;i<L-1;i++)if(bg.has(k.substr(i,2)))hit++;if(hit<(L-1)*.5)continue;
-    const tol=L<=4?0:L<=6?1:Math.floor(L*.25);let d=grams.has(k)?0:99;
-    if(d)for(const g of G){if(Math.abs(g.length-L)>tol||LABELS.has(g))continue;const x=lev(k,g);if(x<d)d=x;if(!d)break}
+    const tol=L<=4?0:L<=6?1:Math.floor(L*.25);let d=grams.has(k)?0:99,gb='';
+    if(d)for(const g of G){if(Math.abs(g.length-L)>tol||LABELS.has(g))continue;const x=lev(k,g);if(x<d){d=x;gb=g}if(!d)break}
+    if(d&&d<=tol&&L>=10&&k.startsWith('pokemon')){const rest=k.slice(7),t2=rest.length<=4?0:rest.length<=6?1:Math.floor(rest.length*.25);let m=99;
+      for(const n of [rest.length-1,rest.length,rest.length+1])if(n>0&&n<=gb.length)m=Math.min(m,lev(rest,gb.slice(-n)));if(m>t2)continue} // "Pokémon" is printed all over every card: the rest of the name has to be there too ("this Pokémon takes" is not Pokémon Trader)
     if(d<=tol){const sim=1-d/L,sc=sim+L/100;if(!best||sc>best.sc)best={name,k,sim,sc}}}
   return best;
 }
@@ -737,6 +794,26 @@ function orderQuad(q){ // tl,tr,br,bl with the card upright (portrait)
   const s=q.slice().sort((a,b)=>(a.x+a.y)-(b.x+b.y)),tl=s[0],br=s[3],rest=[s[1],s[2]].sort((a,b)=>(a.y-a.x)-(b.y-b.x)),tr=rest[0],bl=rest[1];
   return Math.hypot(tr.x-tl.x,tr.y-tl.y)>Math.hypot(bl.x-tl.x,bl.y-tl.y)*1.1?[bl,tl,tr,br]:[tl,tr,br,bl];
 }
+function quadMap(Q){ // (u,v), 0–1 across the flattened card → the point of the photo it came from (Q: tl,tr,br,bl)
+  const [p0,p1,p2,p3]=Q,dx1=p1.x-p2.x,dx2=p3.x-p2.x,sx=p0.x-p1.x+p2.x-p3.x,dy1=p1.y-p2.y,dy2=p3.y-p2.y,sy=p0.y-p1.y+p2.y-p3.y,den=dx1*dy2-dx2*dy1;
+  const g=den?(sx*dy2-dx2*sy)/den:0,h=den?(dx1*sy-sx*dy1)/den:0,a=p1.x-p0.x+g*p1.x,b=p3.x-p0.x+h*p3.x,c=p0.x,d=p1.y-p0.y+g*p1.y,e=p3.y-p0.y+h*p3.y,f=p0.y;
+  return (u,v)=>{const w=g*u+h*v+1;return {x:(a*u+b*v+c)/w,y:(d*u+e*v+f)/w}}}
+function zoomer(P){ // closer looks at parts of the card, cut straight from the photo: finer than the 1000-px flattened card, and able to look a little past its edges
+  if(!P||!P.src||!P.quad||P.quad.length!==4)return null;const map=quadMap(P.quad);
+  return async(x0,y0,x1,y1,k)=>{const cv=(await loadCV()).cv,pts=[map(x0,y0),map(x1,y0),map(x1,y1),map(x0,y1)],wS=Math.hypot(pts[1].x-pts[0].x,pts[1].y-pts[0].y);
+    const W=Math.round(Math.max((x1-x0)*CW,Math.min((x1-x0)*CW*k,wS*1.6))),H=Math.round(W*((y1-y0)*CH)/((x1-x0)*CW));
+    const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y),bx=Math.max(0,Math.floor(Math.min(...xs))-2),by=Math.max(0,Math.floor(Math.min(...ys))-2),bw=Math.min(P.src.width,Math.ceil(Math.max(...xs))+2)-bx,bh=Math.min(P.src.height,Math.ceil(Math.max(...ys))+2)-by;if(bw<8||bh<8)return null;
+    const c=document.createElement('canvas');c.width=bw;c.height=bh;c.getContext('2d').drawImage(P.src,bx,by,bw,bh,0,0,bw,bh);
+    const out=document.createElement('canvas');out.width=W;out.height=H;
+    const bm=cv.imread(c),dm=new cv.Mat(),f=cv.matFromArray(4,1,cv.CV_32FC2,pts.flatMap(p=>[p.x-bx,p.y-by])),t=cv.matFromArray(4,1,cv.CV_32FC2,[0,0,W,0,W,H,0,H]),M=cv.getPerspectiveTransform(f,t);
+    try{cv.warpPerspective(bm,dm,M,new cv.Size(W,H),cv.INTER_CUBIC);cv.imshow(out,dm)}finally{[bm,dm,f,t,M].forEach(x=>x.delete())}
+    return out}}
+function ringPlain(out,q){ // is everything between the outline and the "card inside it" plain (cloth, a case)? If card print would be cut away, the outline already was the card
+  const W=100,H=140,o=document.createElement('canvas');o.width=W;o.height=H;const g=o.getContext('2d',{willReadFrequently:true});g.drawImage(out,0,0,W,H);const d=g.getImageData(0,0,W,H).data;
+  const xs=q.map(p=>p.x/out.width*W),ys=q.map(p=>p.y/out.height*H),x0=Math.max(0,Math.min(...xs)),x1=Math.min(W,Math.max(...xs)),y0=Math.max(0,Math.min(...ys)),y1=Math.min(H,Math.max(...ys));
+  const strip=(ax,ay,bx,by)=>{ax=Math.round(ax);ay=Math.round(ay);bx=Math.round(bx);by=Math.round(by);const px=[];for(let y=ay;y<by;y++)for(let x=ax;x<bx;x++){const k=(y*W+x)*4;px.push([d[k],d[k+1],d[k+2]])}
+    if(px.length<12)return 1;const med=[0,1,2].map(c=>{const a=px.map(v=>v[c]).sort((p,q)=>p-q);return a[a.length>>1]});return px.filter(v=>Math.hypot(v[0]-med[0],v[1]-med[1],v[2]-med[2])<45).length/px.length};
+  return Math.min(y0>=H*.025?strip(0,0,W,y0):1,H-y1>=H*.025?strip(0,y1,W,H):1,x0>=W*.025?strip(0,y0,x0,y1):1,W-x1>=W*.025?strip(x1,y0,W,y1):1)}
 function warp(cv,src,quad,out){
   const S=Math.min(1,4200/Math.max(src.width,src.height)),big=document.createElement('canvas');big.width=Math.round(src.width*S);big.height=Math.round(src.height*S);
   big.getContext('2d').drawImage(src,0,0,big.width,big.height);
@@ -781,7 +858,7 @@ async function flatten(src,fallback,hint,lined){ // lined: the yellow frame the 
   const out=document.createElement('canvas');out.width=CW;out.height=CH;
   const f=fallback||{x:0,y:0,w:src.width,h:src.height},frame=document.createElement('canvas'),fk=Math.min(1,1600/f.w);
   frame.width=Math.round(f.w*fk);frame.height=Math.round(f.h*fk);frame.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,frame.width,frame.height);
-  const plain=why=>{out.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,CW,CH);return {canvas:out,frame,found:false,why}};
+  const plain=why=>{out.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,CW,CH);return {canvas:out,frame,found:false,why,src,quad:[{x:f.x,y:f.y},{x:f.x+f.w,y:f.y},{x:f.x+f.w,y:f.y+f.h},{x:f.x,y:f.y+f.h}]}};
   let cv;try{cv=(await loadCV()).cv}catch(e){return plain('edge finder failed to load')}
   let r=null;try{r=detectCard(cv,src,900,lined)}catch(e){}
   const qa=q=>Math.abs(q.reduce((t,p,i)=>{const n=q[(i+1)%4];return t+p.x*n.y-n.x*p.y},0))/2;
@@ -808,13 +885,14 @@ async function flatten(src,fallback,hint,lined){ // lined: the yellow frame the 
   if(r&&hint&&!r.nested&&!r.framed&&!r.inCase&&!r.plain&&qa(r.quad)<qa(hint)*.75&&(r.bq||0)<.3)tries.reverse(); // (only when the photo's outline is clearly SMALLER than the live one: a bigger one from the sharp photo is the whole card, the live one was a piece)
   const bad=[];
   for(const [q,why] of tries){warp(cv,src,q,out);const dk=darkShare(out);
-    if(dk<.55){let why2=why;
+    if(dk<.55){let why2=why,fq=orderQuad(q);
       if(!(r&&(r.nested||r.inCase||r.plain))){ // the outline may be a case: look for a card inside the flattened area
         let r2=null;try{r2=detectCard(cv,out,700,null,true)}catch(e){}
         if(r2){const ra=polyArea(r2.quad)/(CW*CH),xs=r2.quad.map(p=>p.x),cx=(Math.max(...xs)+Math.min(...xs))/2;
-          if(ra>.4&&ra<.8&&Math.abs(cx-CW/2)<CW*.1&&(r2.bq||0)>=.2){const o2=document.createElement('canvas');o2.width=CW;o2.height=CH;warp(cv,out,r2.quad,o2);
-            if(darkShare(o2)<.55){out.getContext('2d').drawImage(o2,0,0);why2+=' → card found inside it'}}}}
-      return {canvas:out,frame,found:true,why:why2+(bad.length?` (after skipping: ${bad.join('; ')})`:'')}}
+          const m0=quadMap(fq),iq=orderQuad(r2.quad).map(p=>m0(p.x/CW,p.y/CH)),dq=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),asp=(dq(iq[0],iq[3])+dq(iq[1],iq[2]))/(dq(iq[0],iq[1])+dq(iq[3],iq[2])); // the inner outline, back in the photo: a whole card is 1.4 times as tall as it is wide
+          if(ra>.4&&ra<.8&&Math.abs(cx-CW/2)<CW*.1&&(r2.bq||0)>=.2&&asp>=1.35&&asp<=1.45&&ringPlain(out,r2.quad)>=.8){const o2=document.createElement('canvas');o2.width=CW;o2.height=CH;warp(cv,out,r2.quad,o2); // (only when nothing but plain cloth or case gets cut away: a strip with print on it means the outline already was the card)
+            if(darkShare(o2)<.55){fq=iq;out.getContext('2d').drawImage(o2,0,0);why2+=' → card found inside it'}}}}
+      return {canvas:out,frame,found:true,why:why2+(bad.length?` (after skipping: ${bad.join('; ')})`:''),src,quad:fq}}
     bad.push(`${why.split(' (')[0]} looked ${Math.round(dk*100)}% dark`)}
   return plain(bad.length?'outline looked wrong ('+bad.join('; ')+')':'card edges not found');
 }
@@ -912,8 +990,7 @@ async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
   st('Reading the card…');const a=await readCardNative(card,dict,need,opt),miss={num:!!need.num&&!(a&&a.num),name:!!need.name&&!(a&&a.name)};
   if(a&&!miss.num&&!miss.name)return a;
   const none={num:null,numText:'',name:null,raw:''};
-  if(opt.noTess)return a||none; // Fast scan in the app never falls back to the slow built-in reader: one sharp photo is far quicker
-  if(a&&(a.num||a.name)&&opt.deadline){opt={...opt,deadline:Math.min(opt.deadline,Date.now()+9000),fast:true}} // the phone's reader got part of it: the built-in one gets a few seconds for the rest, no more
+  if(a||opt.noTess)return a||none; // the phone's reader answered: what it could not read, the slow built-in reader will not read either (it only cost 20+ seconds and brought back wrong numbers)
   let b=none;try{const p=readCardTess(card,w,dict,st,miss,opt);b=await (opt.deadline?timeout(p,Math.max(500,opt.deadline-Date.now()+1500),'The built-in reader'):p)}
   catch(e){if(/timed out/.test(e&&e.message||'')){try{tessReset()}catch(x){}}if(dbg)dbg.notes.push('Built-in reader gave nothing: '+(e&&e.message||e))} // the built-in reader fills in only what the app's reader could not
   return a?{num:a.num||b.num,numText:a.numText+' '+b.numText,name:a.name||b.name,raw:a.raw+' | '+b.raw,native:true}:b}
@@ -940,10 +1017,14 @@ async function readCardTess(card,w,dict,st,need={num:true,name:true},opt={}){
   return {num,numText,name:name&&name.sim>=.7?name:null,raw:(nameText+' |'+numText).replace(/\s+/g,' ').trim()};
 }
 async function readLoose(c,w,dict,opt={}){ // read the framed area as-is, the way a person would
-  if(NATIVE){const r=await nativeOcr(c,1400);if(r&&r.text){if(dbg)dbg.items.push({label:`Whole frame · app text reader (${r.ms} ms)`,img:thumb(c),text:r.text});const n=snapName(r.text,dict),num=parseNum(r.text);if(n||num)return {num,name:n&&n.sim>=.75?n:null,numText:r.text}}
+  if(NATIVE){const r=await nativeOcr(c,1400);
+    if(r){nativeAt=Date.now();if(dbg)dbg.items.push({label:`Whole frame · app text reader (${r.ms} ms)`,img:thumb(c),text:r.text||'(nothing)'});
+      const R=rowsOf(r.lines),ys=R.map(x=>x.y),lo=Math.min(...ys),hi=Math.max(...ys); // the name is in the top rows of what was read — never in the attack text or the rule box
+      const top=(R.length>=4&&hi-lo>.25?R.filter(x=>x.y<lo+.25*(hi-lo)):R.slice(0,Math.max(3,Math.ceil(R.length*.35)))).map(x=>x.t).join('\n'),n=top?snapName(top,dict):null;
+      return {num:parseNum(r.text||''),name:n&&n.sim>=.75?n:null,numText:r.text||'',region:regionIn(top)}}
     if(opt.noTess)return {num:null,name:null,numText:''}}
   let t='';for(const bin of [false,true])t+='\n'+await ocr(w,region(c,0,0,1,1,1,false,bin),'11','',`Whole frame${bin?' clean':''}`);
-  const name=snapName(t,dict);return {num:parseNum(t),name:name&&name.sim>=.75?name:null,numText:t};
+  const name=snapName(t,dict,{top:true});return {num:parseNum(t),name:name&&name.sim>=.75?name:null,numText:t};
 }
 function dbgText(){return dbg?['Card Vault scan log',...dbg.notes,...dbg.items.map(x=>`--- ${x.label} ---\n${x.text}`)].join('\n'):''}
 function dbgHTML(){if(!dbg)return '';return `<details class="dbg"><summary>What the scanner saw (${dbg.items.length} reads)</summary>
@@ -1019,9 +1100,10 @@ async function scan(file,guide,info,hint,extras,noMemory){
       // a backup that was already read while you framed the card doesn't need reading again
       let r1=sh.f&&sh.f.res;
       const none={num:null,name:null,numText:'',raw:''};
-      if(!r1){st(`Reading ${sh.label}…`);dbgTag=sh.label==='your photo'?'':' · '+sh.label;r1=await step(readCard(sh.P.canvas,w,dict,st,{num:true,name:true},ropt))||none}
+      if(!r1){st(`Reading ${sh.label}…`);dbgTag=sh.label==='your photo'?'':' · '+sh.label;ropt.careful=true;ropt.hi=zoomer(sh.P);r1=await step(readCard(sh.P.canvas,w,dict,st,{num:true,name:true},ropt))||none}
       if((!r1.num||!r1.name)&&sh.P.frame&&!sh.loose&&!late()){st(`Reading ${sh.label} as-is…`);sh.loose=1;const r2=await step(readLoose(sh.P.frame,w,dict,NATIVE?{noTess:true}:{}))||none;
-        r1={...r1,num:r1.num||r2.num,name:r1.name||r2.name,numText:(r1.numText||'')+' '+r2.numText};
+        r1={...r1,num:r1.num||r2.num,name:r1.name||r2.name,region:r1.region||r2.region,numText:(r1.numText||'')+' '+r2.numText};
+        if(r1.name&&r1.region)r1.name=regionUp(r1.name,r1.region,dict); // "Hisuian" seen in one look, "Goodra" in another
         if((!r1.num||!r1.name)&&!NATIVE&&!late()){st(`Zooming in on ${sh.label} as-is…`);const r3=await step(readAnchors(sh.P.frame,w,dict,{num:!r1.num,name:!r1.name},' (as-is)'))||none; // (in the app the phone's reader has already looked: the slow built-in one is not worth minutes)
           r1={...r1,num:r1.num||r3.num,name:r1.name||r3.name,numText:r1.numText+' '+r3.numText}}}
       cutNote();
@@ -1035,17 +1117,29 @@ async function scan(file,guide,info,hint,extras,noMemory){
       return [...m.values()].sort((a,b)=>b.w-a.w)};
     const nv=vote(r=>r.num,v=>v.n+'/'+v.tot),mv=vote(r=>r.name,v=>v.k);
     const r={num:nv[0]?.v||null,name:mv[0]?.v||null,numText};
+    r.alts=[...nv.slice(1).map(x=>x.v),...ev.flatMap(e=>e.r.alts||[])].filter((x,i,a)=>r.num&&(x.n!==r.num.n||x.tot!==r.num.tot)&&a.findIndex(y=>y.n===x.n&&y.tot===x.tot)===i).slice(0,2); // other numbers the looks came up with
     dbg.notes.push(`Vote: number ${nv.map(x=>`${x.v.n}/${x.v.tot}×${x.n}`).join(', ')||'none'} · name ${mv.map(x=>`${x.v.name}×${x.n}`).join(', ')||'none'}`);
     dbg.notes.push(`Matched name: ${r.name?r.name.name+' ('+Math.round(r.name.sim*100)+'%)':'none'} · number: ${r.num?r.num.n+'/'+r.num.tot:'none'}`);
     st('Finding your card…');
     if(!mine())return;mark('reading');
     if(!r.num&&!r.name)throw new Error(ctl.stopped?`Stopped before the name or number was read (${ctl.why})`:'Couldn’t read the name or number. Fill the frame with the card, avoid glare, and hold steady');
     ctl.limit=Math.max(ctl.limit,Date.now()-ctl.t0+20000);ctl.stopped=false;ctl.why=''; // looking the card up gets its own 20 s
-    const M=await step(findMatches(r,mv));if(!mine())return;mark('looking it up');timeNote();if(!M){dbg.notes.push('Looking the card up stopped: '+ctl.why);if(r.name)$('sq').value=r.name.name;if(r.num)$('sset').value=r.num.n;throw new Error(`Read ${r.name?r.name.name:'no name'} · ${r.num?r.num.n+'/'+r.num.tot:'no number'}, but the card database did not answer in time`)}let cand=M.cand;results=M.results;const best=M.best;
+    const M=await step(findMatches(r,mv));if(!mine())return;mark('looking it up');if(!M){timeNote();dbg.notes.push('Looking the card up stopped: '+ctl.why);if(r.name)$('sq').value=r.name.name;if(r.num)$('sset').value=r.num.n;throw new Error(`Read ${r.name?r.name.name:'no name'} · ${r.num?r.num.n+'/'+r.num.tot:'no number'}, but the card database did not answer in time`)}let cand=M.cand;results=M.results;let best=M.best,pic=null;
     dbg.notes.push('Top picks: '+(cand.slice(0,5).map(x=>`${x.c.name} ${x.c.setName} #${x.c.localId} [score ${x.s}]`).join(' · ')||'none'));
+    if(!best&&cand.length>1){ // several printings fit what was read (regular / full art / gold…, or the number was misread): the artwork tells them apart
+      const uq=cand.filter((x,i,a)=>a.findIndex(y=>y.c.id===x.c.id)===i),all=uq.filter(x=>x.s>=uq[0].s-.75),tied=all.slice(0,12);
+      if(tied.length>=2&&uq[0].s>=4){st('Comparing pictures…');const pd=await step(byPicture(fp0,tied.map(x=>x.c)));if(!mine())return;
+        if(pd){const ok=pd.filter(x=>x.d!=null).sort((a,b)=>a.d-b.d),order=[...ok,...pd.filter(x=>x.d==null)].map(x=>x.c.id);
+          const clear=ok.length===pd.length&&all.length===tied.length&&ok.length>=2&&ok[0].d<=IDX_MAYBE&&ok[1].d-ok[0].d>=12; // a clear winner only counts when every printing in the running was compared
+          dbg.notes.push(`Picture check between ${pd.length} printings: ${ok.map(x=>`#${x.c.localId} ${x.c.setName} (distance ${Math.round(x.d)})`).join(' · ')||'no pictures to compare'}${ok.length<pd.length?` · ${pd.length-ok.length} without a picture`:''}${all.length>tied.length?` · ${all.length-tied.length} more not compared`:''}${clear?` → #${ok[0].c.localId}`:ok.length?' → too close to call, closest listed first':''}`);
+          if(ok.length)results=[...order.map(id=>results.find(c=>c.id===id)).filter(Boolean),...results.filter(c=>!order.includes(c.id))];
+          if(clear){best=true;pic=ok[0].c}}
+        else dbg.notes.push('Picture check skipped: '+(ctl.why||'no time left'));
+        mark('comparing pictures')}}
+    timeNote();
     if(best&&results[0])r.name={name:results[0].name};
-    if(results[0]){$('sq').value=r.name?r.name.name:results[0].name;$('sset').value=r.num?r.num.n:''}
-    show(results.length?(best?'Found it — confirm below':'Pick the right one'):'No match',`Read: ${esc(r.name?r.name.name:'no name')} · ${esc(r.num?r.num.n+'/'+r.num.tot:'no number')}`,flat,true);
+    if(results[0]){$('sq').value=r.name?r.name.name:results[0].name;$('sset').value=pic?pic.localId:r.num?r.num.n:''}
+    show(results.length?(best?'Found it — confirm below':'Pick the right one'):'No match',`Read: ${esc(r.name?r.name.name:'no name')} · ${esc(r.num?r.num.n+'/'+r.num.tot:'no number')}${pic?` · picture says #${esc(pic.localId)}`:''}`,flat,true);
     if(!results.length)copyBtn();
     renderResults(best);
   }catch(e){dbgTag='';if(!mine())return;dbg.notes.push('Error: '+(e.message||e));timeNote();show('Scan failed',esc(e.message||e)+'. You can still search by name above.',flat,true);copyBtn()}
@@ -1068,6 +1162,11 @@ async function findMatches(r,mv){ // read name/number → ranked TCGdex cards; b
       const inSet=all.filter(c=>String(c.setTotal)===r.num.tot);
       dbg.notes.push(`Number lookup #${r.num.n}: ${all.length} card${all.length===1?'':'s'} found, ${inSet.length} in a set of ${r.num.tot}${inSet.length?' ('+inSet.slice(0,4).map(c=>c.name+' · '+c.setName).join(', ')+')':''}`);
       cand=(inSet.length?inSet:all).map(c=>({c,s:(inSet.length?2:0)+nameScore(c)}));
+      for(const a of r.alts||[]){if(a.pre)continue; // the looks at the number did not agree: the other reading stays in the running, and the name or the picture settles it
+        const dg=a.n,ids=[dg,dg.padStart(2,'0'),dg.padStart(3,'0')].filter((x,i,q)=>q.indexOf(x)===i);let more=[];
+        try{more=(await briefs(await dex('/cards?localId=eq:'+encodeURIComponent(ids.join('|'))))).filter(c=>String(c.setTotal)===a.tot)}catch(e){}
+        dbg.notes.push(`Also read as #${a.n}/${a.tot}: ${more.length} in a set of ${a.tot}${more.length?' ('+more.slice(0,4).map(c=>c.name+' · '+c.setName).join(', ')+')':''}`);
+        cand=cand.concat(more.map(c=>({c,s:2+nameScore(c)})))}
     }
     if(r.name&&!cand.some(x=>x.s>=6.5)){
       // loose name search: also brings back "Gyarados ex", "Gyarados V", "Dark Gyarados"…
@@ -1381,6 +1480,13 @@ function idxTop(fp,K,era,only){ // the K closest official pictures; era = border
       let cd=0;o=i*48;for(let j=0;j<48;j++)cd+=Math.abs(C[o+j]-qc[j]);d+=cd/48*.6;if(d>=worst)continue;
       top.push({d,sid,i});top.sort((x,y)=>x.d-y.d);if(top.length>K)top.pop();if(top.length>=K)worst=top[top.length-1].d}}
   return top.map(t=>({d:t.d,c:idxCard(t.sid,t.i)}))}
+function packDist(q,A,W,C,i){let ha=0,hw=0,o=i*16;for(let j=0;j<16;j++){ha+=POP[A[o+j]^q.a[j]];hw+=POP[W[o+j]^q.w[j]]}let cd=0;o=i*48;for(let j=0;j<48;j++)cd+=Math.abs(C[o+j]-q.c[j]);return ha+.6*hw+cd/48*.6}
+async function byPicture(fp,list){ // a few printings of one card (regular, full art, gold…): how close is the photo to each one's official picture? → [{c,d}] (d null: no picture)
+  const q=fpPack(fp);
+  return Promise.all(list.map(async c=>{const X=IDX[c.setId],i=X?X.l.indexOf(String(c.localId)):-1;if(i>=0)return {c,d:packDist(q,X.A,X.W,X.C,i)}; // already in the downloaded set pictures
+    if(!c.img)return {c,d:null};
+    try{const im=await timeout(loadPic(c.img),6000,'picture'),cv=document.createElement('canvas');cv.width=300;cv.height=419;cv.getContext('2d').drawImage(im,0,0,300,419);const f=fpPack(cardFp(cv));return {c,d:packDist(q,f.a,f.w,f.c,0)}}
+    catch(e){return {c,d:null}}}))}
 function idxMatch(fp,era,only){ // closest official picture, the runners-up, and whether the picture alone settles it
   const list=idxTop(fp,8,era,only);if(!list.length)return null;const b=list[0],k0=norm(b.c.name);
   const other=list.find(x=>norm(x.c.name)!==k0),second=other?other.d:Infinity,twins=list.filter(x=>x!==b&&norm(x.c.name)===k0&&x.d-b.d<12); // twins: the same picture printed in another set
@@ -1858,7 +1964,7 @@ async function fastFullRead(P,w,dict,alive=()=>true){ // browsers: the same care
   dbg={notes:[],items:[]};const t0=Date.now(),dl=t0+15000;
   let r=await readCard(P.canvas,w,dict,()=>{},{num:true,name:true},{quiet:true,deadline:dl});if(!alive()||!fastMode)return null;
   if((!r.num||!r.name)&&P.frame&&Date.now()<dl){const r2=await readLoose(P.frame,w,dict);r={...r,num:r.num||r2.num,name:r.name||r2.name,numText:(r.numText||'')+' '+(r2.numText||'')}}
-  if((!r.num||!r.name)&&alive()&&fastMode&&Date.now()<dl){const r3=await readAnchors(P.canvas,w,dict,{num:!r.num,name:!r.name},'');r={...r,num:r.num||r3.num,name:r.name||r3.name,numText:(r.numText||'')+' '+(r3.numText||'')}}
+  if((!r.num||!r.name)&&alive()&&fastMode&&Date.now()<dl&&!(NATIVE&&Date.now()-nativeAt<30000)){const r3=await readAnchors(P.canvas,w,dict,{num:!r.num,name:!r.name},'');r={...r,num:r.num||r3.num,name:r.name||r3.name,numText:(r.numText||'')+' '+(r3.numText||'')}}
   if(!alive()||!fastMode)return null;seen={name:r.name&&r.name.name,num:r.num&&r.num.n+'/'+r.num.tot,n:1};
   flog(`careful read (${((Date.now()-t0)/1000).toFixed(1)} s): name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'}`);
   if(!r.name&&!r.num)return null;
