@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.25</small>
+        <small class="ver" id="ver">v0.0.26</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -256,7 +256,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.25'; // bump on every change
+const VERSION='v0.0.26'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -552,8 +552,11 @@ function loadCV(){
   return cvP;
 }
 function loadDict(){ // every card name in TCGdex, cached a week
-  if(!dictP)dictP=(async()=>{const c=load('cv.names',null);if(c&&Date.now()-c.t<7*864e5)return c.n;
-    const all=await dex('/cards',60000)||[];const n=[...new Set(all.map(x=>x.name).filter(Boolean))];save('cv.names',{t:Date.now(),n});return n})().catch(e=>{dictP=null;throw e});
+  if(!dictP)dictP=(async()=>{const c=load('cv.names',null);
+    const fresh=async()=>{const all=await dex('/cards',60000)||[];const n=[...new Set(all.map(x=>x.name).filter(Boolean))];if(n.length)save('cv.names',{t:Date.now(),n});return n};
+    if(c&&c.n&&c.n.length){if(Date.now()-c.t>=7*864e5)fresh().then(n=>{if(n.length)dictP=Promise.resolve(n)}).catch(()=>{}); // an old list is used right away and renewed behind the scenes: a scan never waits on that download
+      return c.n}
+    return fresh()})().catch(e=>{dictP=null;throw e});
   return dictP;
 }
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
@@ -910,7 +913,9 @@ async function readCard(card,w,dict,st,need={num:true,name:true},opt={}){
   if(a&&!miss.num&&!miss.name)return a;
   const none={num:null,numText:'',name:null,raw:''};
   if(opt.noTess)return a||none; // Fast scan in the app never falls back to the slow built-in reader: one sharp photo is far quicker
-  let b=none;try{b=await readCardTess(card,w,dict,st,miss,opt)}catch(e){if(dbg)dbg.notes.push('Built-in reader not available: '+(e&&e.message||e))} // the built-in reader fills in only what the app's reader could not
+  if(a&&(a.num||a.name)&&opt.deadline){opt={...opt,deadline:Math.min(opt.deadline,Date.now()+9000),fast:true}} // the phone's reader got part of it: the built-in one gets a few seconds for the rest, no more
+  let b=none;try{const p=readCardTess(card,w,dict,st,miss,opt);b=await (opt.deadline?timeout(p,Math.max(500,opt.deadline-Date.now()+1500),'The built-in reader'):p)}
+  catch(e){if(/timed out/.test(e&&e.message||'')){try{tessReset()}catch(x){}}if(dbg)dbg.notes.push('Built-in reader gave nothing: '+(e&&e.message||e))} // the built-in reader fills in only what the app's reader could not
   return a?{num:a.num||b.num,numText:a.numText+' '+b.numText,name:a.name||b.name,raw:a.raw+' | '+b.raw,native:true}:b}
 async function readCardTess(card,w,dict,st,need={num:true,name:true},opt={}){
   let num=null,numText='',name=null,nameText='';
@@ -925,10 +930,10 @@ async function readCardTess(card,w,dict,st,need={num:true,name:true},opt={}){
       if(num&&wl&&!num.pre&&+num.n===+num.tot){const t2=await ocr(w,region(card,x0,y0,x1,y1,1.6,inv,bin),'11','',`Number ${lab}${pl} (check for letters)`,opt.quiet);numText+=' '+t2;const p2=parseNum(t2);if(p2)num=p2}
       if(num)break outer}}
   if(need.name){st('Reading name…');
-    outer2:for(const bin of (opt.fast?[false]:[false,true]))for(const [mode,y0,y1] of [['7',.01,.1],['6',0,.13],['11',0,.13]]){
+    outer2:for(const bin of (opt.fast?[false]:[false,true]))for(const [mode,y0,y1] of [['7',.01,.1],['6',0,.13],['11',0,.13]]){if(opt.deadline&&Date.now()>opt.deadline)break outer2;
       const t=await ocr(w,region(card,0,y0,.82,y1,.8,false,bin),mode,'',`Name ${Math.round(y0*100)}–${Math.round(y1*100)}%${bin?' clean':''}`,opt.quiet);nameText+=' '+t;
       const n=snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break outer2}
-    if((!name||name.sim<.75)&&!opt.fast){st('Looking closer…');const t=await ocr(w,region(card,0,0,1,.5,.6,false,false),'3','','Top half (fallback)');const n2=snapName(t,dict);if(n2&&(!name||n2.sim>name.sim))name=n2;nameText+=' '+t.slice(0,60)}}
+    if((!name||name.sim<.75)&&!opt.fast&&!(opt.deadline&&Date.now()>opt.deadline)){st('Looking closer…');const t=await ocr(w,region(card,0,0,1,.5,.6,false,false),'3','','Top half (fallback)');const n2=snapName(t,dict);if(n2&&(!name||n2.sim>name.sim))name=n2;nameText+=' '+t.slice(0,60)}}
   if(!opt.fast&&!(opt.deadline&&Date.now()>opt.deadline)&&((need.num&&!num)||(need.name&&(!name||name.sim<.7)))){st('Zooming in on what it can see…');
     const a=await readAnchors(card,w,dict,{num:need.num&&!num,name:need.name&&(!name||name.sim<.7)},'');
     num=num||a.num;if(a.name&&(!name||a.name.sim>name.sim))name=a.name;numText+=' '+a.numText}
@@ -963,14 +968,32 @@ async function prepare(file,guide,hint){
   return {...f,size,area:`${src.width}×${src.height}`,why:f.why+(f.found?'':inner?' — used the frame instead':' — used the whole photo')};
 }
 let lastScan=null,_rescan=null;
+let scanCtl=null;
 async function scan(file,guide,info,hint,extras,noMemory){
   const box=$('scanbox');const url=URL.createObjectURL(file);dbg={notes:[],items:[]};dbgTag='';
-  const show=(head,sub,img,full)=>{box.innerHTML=`<div class="scanprev"><img src="${img||url}" alt="Card as read"><div><b>${head}</b><div class="muted" id="scanst">${sub}</div></div></div>${full?dbgHTML():''}`};
+  // A scan must always END: with a card, a pick list, or a plain "couldn't read" — and with its log. So: a time limit, and a Stop button while it works.
+  if(scanCtl&&scanCtl.stop)scanCtl.stop();
+  const READ_MS=NATIVE?25000:120000,ctl={t0:Date.now(),limit:70000,stopped:false,why:''};scanCtl=ctl; // (70 s covers the very first run, when the card names are still downloading)
+  const ropt={deadline:ctl.t0+ctl.limit-1500};
+  const stopP=new Promise(r=>{ctl.stop=()=>{if(!ctl.stopped){ctl.stopped=true;ctl.why=ctl.why||'you stopped it';ropt.deadline=1;r()}}});
+  const left=()=>ctl.limit-(Date.now()-ctl.t0),late=()=>ctl.stopped||left()<=0;
+  const step=p=>{let t;const lim=new Promise(r=>{t=setTimeout(()=>{ctl.why=ctl.why||'it was taking too long';ctl.stopped=true;r()},Math.max(1,left()))});
+    return Promise.race([Promise.resolve(p).then(v=>({v}),e=>({e})),stopP.then(()=>({cut:1})),lim.then(()=>({cut:1}))]).then(o=>{clearTimeout(t);if(o.e)throw o.e;return o.cut?null:o.v})}; // null = cut short
+  const mine=()=>!scanCtl||scanCtl===ctl; // (a newer scan has taken over the box: this one keeps quiet)
+  const show=(head,sub,img,full)=>{if(!mine())return;box.innerHTML=`<div class="scanprev"><img src="${img||url}" alt="Card as read"><div><b>${head}</b><div class="muted" id="scanst">${sub}</div></div></div>${full?dbgHTML():'<button type="button" class="ghost" id="scanstop" style="width:100%;margin-top:8px">Stop — show what it read so far</button>'}`};
   show('Reading card…','Loading scanner (first time ~15s)');$('sres').innerHTML='';
-  const st=m=>{const e=$('scanst');if(e)e.textContent=m};let flat=null;
+  const st=m=>{const e=$('scanst');if(e&&mine())e.textContent=m};let flat=null;
+  const tick=setInterval(()=>{const b=$('scanstop');if(scanCtl!==ctl||!b){clearInterval(tick);return}b.textContent=`Stop — show what it read so far (${Math.round((Date.now()-ctl.t0)/1000)} s)`},1000);
+  const marks=[];let mt=ctl.t0;const mark=k=>{const n=Date.now();marks.push(`${k} ${((n-mt)/1000).toFixed(1)} s`);mt=n};
+  const timeNote=()=>{if(!ctl.timed&&mine()){ctl.timed=1;dbg.notes.push(`Time: ${marks.join(' · ')||'–'} · ${((Date.now()-ctl.t0)/1000).toFixed(1)} s in all${NATIVE?' · app reader':' · built-in reader'}`)}};
+  const copyBtn=()=>{const pv=mine()&&box.querySelector('.scanprev');if(pv&&!$('dbgcopy2'))pv.insertAdjacentHTML('afterend','<button type="button" class="ghost" id="dbgcopy2" style="width:100%;margin:8px 0">Copy scan log (to send to Claude)</button>')}; // when a scan comes up empty the log button sits in plain sight
+  const cutNote=()=>{if(ctl.stopped&&!ctl.noted){ctl.noted=1;dbg.notes.push(`Reading stopped after ${Math.round((Date.now()-ctl.t0)/1000)} s: ${ctl.why}`);try{tessReset()}catch(e){}}};
   try{
-    const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[]),loadCV().catch(()=>null)]);
-    st('Finding card edges…');const P=await prepare(file,guide,hint);
+    const got=await step(Promise.all([loadTess(),loadDict().catch(()=>[]),loadCV().catch(()=>null)]));if(!got){cutNote();throw new Error('The scanner did not finish loading ('+ctl.why+')')}
+    const [w,dict]=got;mark('getting ready');
+    ctl.limit=Date.now()-ctl.t0+READ_MS;ropt.deadline=ctl.t0+ctl.limit-1500; // finding and reading the card get their own time from here
+    st('Finding card edges…');const P=await step(prepare(file,guide,hint));if(!P){cutNote();throw new Error('Stopped while finding the card ('+ctl.why+')')}
+    mark('finding the card');
     dbg.notes.push('Source: '+(info||`photo from albums ${P.size}`));dbg.notes.push(`Area searched: ${P.area}`);dbg.notes.push('Edges: '+P.why);
     flat=P.canvas.toDataURL('image/jpeg',.7);show('Reading card…',P.found?'Card found':'Edges not found — using the frame',flat);
     const fp0=cardFp(P.canvas),km=noMemory?null:knownMatch(fp0);lastScan={fp:fp0,t:Date.now(),canvas:P.canvas};
@@ -978,10 +1001,10 @@ async function scan(file,guide,info,hint,extras,noMemory){
     const im=noMemory?null:idxMatch(fp0);
     if(im)dbg.notes.push(`Set pictures: closest ${im.c.name} #${im.c.localId} (distance ${Math.round(im.d)}, next ${im.second===Infinity?'–':Math.round(im.second)})${im.sure?' — recognized':''}`);
     if(!(km&&km.sure)&&im&&im.sure){const c=im.c;results=[{id:c.id,name:c.name,localId:c.localId,setName:c.setName,setTotal:c.setTotal,img:c.img}];
-      show('Found it — matched by picture',`${esc(c.name)} · ${esc(c.setName)} #${esc(c.localId)}`,flat,true);renderResults(true);
+      timeNote();show('Found it — matched by picture',`${esc(c.name)} · ${esc(c.setName)} #${esc(c.localId)}`,flat,true);renderResults(true);
       $('sres').insertAdjacentHTML('beforeend','<button type="button" class="ghost" id="notit" style="grid-column:1/-1">Not this card? Read it instead</button>');_rescan=()=>scan(file,guide,info,hint,extras,true);return}
     if(km&&km.sure){const c=km.k;results=[{id:c.id,name:c.name,localId:c.localId,setName:c.setName,setTotal:c.setTotal,img:c.img}];
-      show('Found it — you’ve scanned this before',`${esc(c.name)} · ${esc(c.setName)} #${esc(c.localId)}`,flat,true);renderResults(true);
+      timeNote();show('Found it — you’ve scanned this before',`${esc(c.name)} · ${esc(c.setName)} #${esc(c.localId)}`,flat,true);renderResults(true);
       $('sres').insertAdjacentHTML('beforeend','<button type="button" class="ghost" id="notit" style="grid-column:1/-1">Not this card? Read it instead</button>');_rescan=()=>scan(file,guide,info,hint,extras,true);return}
     const shots=[{label:'your photo',sharp:sharpness(P.canvas),P}];
     for(const [i,f] of (extras||[]).entries())shots.push({label:`backup ${i+1}`,sharp:f.sharp||0,f});
@@ -990,16 +1013,18 @@ async function scan(file,guide,info,hint,extras,noMemory){
     const maxSharp=Math.max(1,...shots.map(x=>x.sharp));shots.sort((a,b)=>b.sharp-a.sharp);
     if(shots[0].P&&shots[0].P!==P){flat=shots[0].P.canvas.toDataURL('image/jpeg',.7);show('Reading card…','Using the sharpest shot',flat)}
     const ev=[];let numText='';
-    for(const sh of shots){
+    for(const sh of shots){if(late()){cutNote();break}
       if(sh.sharp<0)continue;const rel=sh.sharp/maxSharp;
       if(rel<.45&&ev.length){dbg.notes.push(`Skipped ${sh.label}: too blurry (sharpness ${sh.sharp} vs best ${maxSharp})`);continue}
       // a backup that was already read while you framed the card doesn't need reading again
       let r1=sh.f&&sh.f.res;
-      if(!r1){st(`Reading ${sh.label}…`);dbgTag=sh.label==='your photo'?'':' · '+sh.label;r1=await readCard(sh.P.canvas,w,dict,st)}
-      if((!r1.num||!r1.name)&&sh.P.frame&&!sh.loose){st(`Reading ${sh.label} as-is…`);sh.loose=1;const r2=await readLoose(sh.P.frame,w,dict);
+      const none={num:null,name:null,numText:'',raw:''};
+      if(!r1){st(`Reading ${sh.label}…`);dbgTag=sh.label==='your photo'?'':' · '+sh.label;r1=await step(readCard(sh.P.canvas,w,dict,st,{num:true,name:true},ropt))||none}
+      if((!r1.num||!r1.name)&&sh.P.frame&&!sh.loose&&!late()){st(`Reading ${sh.label} as-is…`);sh.loose=1;const r2=await step(readLoose(sh.P.frame,w,dict,NATIVE?{noTess:true}:{}))||none;
         r1={...r1,num:r1.num||r2.num,name:r1.name||r2.name,numText:(r1.numText||'')+' '+r2.numText};
-        if(!r1.num||!r1.name){st(`Zooming in on ${sh.label} as-is…`);const r3=await readAnchors(sh.P.frame,w,dict,{num:!r1.num,name:!r1.name},' (as-is)');
+        if((!r1.num||!r1.name)&&!NATIVE&&!late()){st(`Zooming in on ${sh.label} as-is…`);const r3=await step(readAnchors(sh.P.frame,w,dict,{num:!r1.num,name:!r1.name},' (as-is)'))||none; // (in the app the phone's reader has already looked: the slow built-in one is not worth minutes)
           r1={...r1,num:r1.num||r3.num,name:r1.name||r3.name,numText:r1.numText+' '+r3.numText}}}
+      cutNote();
       dbgTag='';ev.push({...sh,r:r1,wt:(sh.label==='your photo'?1.2:1)*(.5+rel)});numText+=' '+(r1.numText||'');
       dbg.notes.push(`${sh.label[0].toUpperCase()+sh.label.slice(1)} (sharpness ${sh.sharp}${sh.f&&sh.f.res?', read live':''}): name ${r1.name?r1.name.name:'–'} · number ${r1.num?r1.num.n+'/'+r1.num.tot:'–'}`);
       // stop once two shots agree on the number and the name is settled
@@ -1013,14 +1038,18 @@ async function scan(file,guide,info,hint,extras,noMemory){
     dbg.notes.push(`Vote: number ${nv.map(x=>`${x.v.n}/${x.v.tot}×${x.n}`).join(', ')||'none'} · name ${mv.map(x=>`${x.v.name}×${x.n}`).join(', ')||'none'}`);
     dbg.notes.push(`Matched name: ${r.name?r.name.name+' ('+Math.round(r.name.sim*100)+'%)':'none'} · number: ${r.num?r.num.n+'/'+r.num.tot:'none'}`);
     st('Finding your card…');
-    if(!r.num&&!r.name)throw new Error('Couldn’t read the name or number. Fill the frame with the card, avoid glare, and hold steady');
-    const M=await findMatches(r,mv);let cand=M.cand;results=M.results;const best=M.best;
+    if(!mine())return;mark('reading');
+    if(!r.num&&!r.name)throw new Error(ctl.stopped?`Stopped before the name or number was read (${ctl.why})`:'Couldn’t read the name or number. Fill the frame with the card, avoid glare, and hold steady');
+    ctl.limit=Math.max(ctl.limit,Date.now()-ctl.t0+20000);ctl.stopped=false;ctl.why=''; // looking the card up gets its own 20 s
+    const M=await step(findMatches(r,mv));if(!mine())return;mark('looking it up');timeNote();if(!M){dbg.notes.push('Looking the card up stopped: '+ctl.why);if(r.name)$('sq').value=r.name.name;if(r.num)$('sset').value=r.num.n;throw new Error(`Read ${r.name?r.name.name:'no name'} · ${r.num?r.num.n+'/'+r.num.tot:'no number'}, but the card database did not answer in time`)}let cand=M.cand;results=M.results;const best=M.best;
     dbg.notes.push('Top picks: '+(cand.slice(0,5).map(x=>`${x.c.name} ${x.c.setName} #${x.c.localId} [score ${x.s}]`).join(' · ')||'none'));
     if(best&&results[0])r.name={name:results[0].name};
     if(results[0]){$('sq').value=r.name?r.name.name:results[0].name;$('sset').value=r.num?r.num.n:''}
     show(results.length?(best?'Found it — confirm below':'Pick the right one'):'No match',`Read: ${esc(r.name?r.name.name:'no name')} · ${esc(r.num?r.num.n+'/'+r.num.tot:'no number')}`,flat,true);
+    if(!results.length)copyBtn();
     renderResults(best);
-  }catch(e){dbgTag='';dbg.notes.push('Error: '+(e.message||e));show('Scan failed',esc(e.message||e)+'. You can still search by name above.',flat,true)}
+  }catch(e){dbgTag='';if(!mine())return;dbg.notes.push('Error: '+(e.message||e));timeNote();show('Scan failed',esc(e.message||e)+'. You can still search by name above.',flat,true);copyBtn()}
+  finally{clearInterval(tick);if(scanCtl===ctl)scanCtl=null}
 }
 async function findMatches(r,mv){ // read name/number → ranked TCGdex cards; best = one clear winner
     let cand=[];
@@ -2071,7 +2100,8 @@ $('modal').addEventListener('click',e=>{
   if(e.target.dataset.forget){delete known[e.target.dataset.forget];save('cv.known',known);touch('known');return memoryView()}
   if(e.target.id==='learnAll'){e.target.disabled=true;learnCollection(e.target);return}
   if(e.target.id==='notit'&&_rescan){const f=_rescan;_rescan=null;f();return}
-  if(e.target.id==='dbgcopy'){copyText(dbgText()).then(()=>toast('Scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
+  if(e.target.id==='scanstop'){if(scanCtl&&scanCtl.stop){e.target.disabled=true;e.target.textContent='Stopping…';scanCtl.stop()}return}
+  if(e.target.id==='dbgcopy'||e.target.id==='dbgcopy2'){copyText(dbgText()).then(()=>toast('Scan log copied — paste it to Claude')).catch(()=>toast('Copy blocked'));return}
 });
 $('modal').addEventListener('submit',e=>{
   e.preventDefault();
