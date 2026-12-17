@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.23</small>
+        <small class="ver" id="ver">v0.0.24</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -256,7 +256,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.23'; // bump on every change
+const VERSION='v0.0.24'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -599,11 +599,12 @@ function parseNum(t){
 // flatten the card: find its outline and warp to 1000x1397
 const CW=1500,CH=2095;
 // Find a card-shaped quad: Hough lines in two perpendicular directions, scored by how much of each side is real edge.
-function detectQuad(cv,src,maxSide){
+function detectQuad(cv,src,maxSide,frame,plain){ // frame (optional): the yellow frame the card was lined up in, in src pixels · plain: a second look inside an outline (no case handling)
   const sc=Math.min(1,(maxSide||800)/Math.max(src.width,src.height)),w=Math.round(src.width*sc),h=Math.round(src.height*sc);
   const sm=document.createElement('canvas');sm.width=w;sm.height=h;sm.getContext('2d').drawImage(src,0,0,w,h);
   const m=cv.imread(sm),g=new cv.Mat(),e=new cv.Mat(),e2=new cv.Mat(),hsv=new cv.Mat(),rgb=new cv.Mat(),ch=new cv.MatVector(),L=new cv.Mat(),inv=new cv.Mat(),dm=new cv.Mat();
-  let segs=[],dist,md=Math.min(w,h),px;
+  let segs=[],dist,md=Math.min(w,h),px;const cands=[],FR=frame?{x0:frame.x*sc,y0:frame.y*sc,x1:(frame.x+frame.w)*sc,y1:(frame.y+frame.h)*sc}:null;
+  const iou=(x0,y0,x1,y1)=>{const iw=Math.min(x1,FR.x1)-Math.max(x0,FR.x0),ih=Math.min(y1,FR.y1)-Math.max(y0,FR.y0);if(iw<=0||ih<=0)return 0;const i=iw*ih;return i/((x1-x0)*(y1-y0)+(FR.x1-FR.x0)*(FR.y1-FR.y0)-i)};
   try{
     px=m.data.slice();cv.cvtColor(m,g,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(g,g,new cv.Size(5,5),0);
     const hist=new Uint32Array(256);for(const v of g.data)hist[v]++;let acc=0,med=128;for(let i=0;i<256;i++){acc+=hist[i];if(acc>=g.data.length/2){med=i;break}}
@@ -651,13 +652,22 @@ function detectQuad(cv,src,maxSide){
       // cards are shot upright: a sideways outline is usually half a card (art box to bottom edge)
       const xs=P.map(p=>p.x),ys=P.map(p=>p.y),upright=(Math.max(...ys)-Math.min(...ys))>=(Math.max(...xs)-Math.min(...xs))*.95;
       const bq=border(P);if(bq<.15)continue;
-      const score=area*cov**3*(.5+mins)*(upright?1:.3)*bq;if(!best||score>best.score)best={score,o:[a0,a1,b0,b1],cov,area,bq,th,A,B}}}}
+      const score=area*cov**3*(.5+mins)*(upright?1:.3)*bq,fit=FR?iou(Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)):0;
+      if(FR&&upright&&cov>=.6&&mins>=.4)cands.push({score,o:[a0,a1,b0,b1],cov,area,bq,th,A,B,fit,r});
+      if(!best||score>best.score)best={score,o:[a0,a1,b0,b1],cov,area,bq,th,A,B,fit,r}}}}
   if(!best)return null;
+  // The card was lined up in the yellow frame. If the strongest outline is clearly BIGGER than the frame (the case the card sits in: magnetic holder, top-loader)
+  // and a smaller, still strong outline matches the frame much better, that smaller one is the card. (Only ever smaller: this never picks a case over a card.)
+  let framed=false;
+  if(FR&&Math.abs(best.r-.716)>=.022){let pick=null; // (a card that simply overfills the frame is still card-shaped, 63×88: leave that alone — a case is not)
+    for(const c of cands){if(c.score<best.score*.45||c.area>best.area*.93||c.area<best.area*.5||c.fit<.72||c.fit<best.fit+.1||Math.abs(c.r-.716)>Math.abs(best.r-.716)-.012)continue;
+      const v=c.score*c.fit**3;if(!pick||v>pick.v)pick={c,v}}
+    if(pick){best=pick.c;framed=true}}
   th=best.th;A=best.A;B=best.B;
   // grow outward: a strong inner frame often sits just inside the card's real edge
   let o=best.o.slice();const sideIdx=[[0,1],[1,2],[2,3],[3,0]],which={0:0,3:1,1:2,2:3}; // o idx -> quad side (a0:P0-P1, b1:P1-P2, a1:P2-P3, b0:P3-P0)
   const sideCov=(oo,idx)=>{const P=quadOf(oo),[s1,s2]=sideIdx[which[idx]];return side(P[s1],P[s2])};
-  for(let it=0;it<2;it++)for(const[idx,pool,sign]of[[0,A,-1],[1,A,1],[2,B,-1],[3,B,1]]){
+  for(let it=0;it<(framed?0:2);it++)for(const[idx,pool,sign]of[[0,A,-1],[1,A,1],[2,B,-1],[3,B,1]]){ // (lined up in the frame: it is the card already — growing would take it back out to the case)
     const size=idx<2?o[1]-o[0]:o[3]-o[2];
     const outs=pool.filter(v=>(v-o[idx])*sign>0&&(v-o[idx])*sign<=.12*size).sort((p,q)=>(q-o[idx])*sign-(p-o[idx])*sign);
     for(const v of outs){const t=o.slice();t[idx]=v;if(sideCov(t,idx)>=.45&&border(quadOf(t))>=Math.max(.15,border(quadOf(o))*.8)){o=t;break}}}
@@ -666,7 +676,13 @@ function detectQuad(cv,src,maxSide){
   let Q=quadOf(o);const cx=Q.reduce((t,p)=>t+p.x,0)/4,cy=Q.reduce((t,p)=>t+p.y,0)/4;
   const lineThrough=(p1,p2)=>{const a=p2.y-p1.y,b=p1.x-p2.x,n=Math.hypot(a,b)||1;return [a/n,b/n,(a*p1.x+b*p1.y)/n]};
   let lines=[0,1,2,3].map(i=>lineThrough(Q[i],Q[(i+1)%4]));
-  const corners=Ls=>[0,1,2,3].map(i=>inter(Ls[(i+3)%4],Ls[i]));
+  // A side may move OUT to a stronger line only across a card's border: a narrow band of one even colour (the border between the inner frame and the card's edge).
+  // Anything wider, or not one colour, is the rim of a case (magnetic holder, top-loader, sleeve) — the card's edge is where we already are.
+  const dq=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),cardW=Math.min(dq(Q[0],Q[1]),dq(Q[1],Q[2])),BORDER=.07*cardW;
+  const evenBand=(pA,pB,depth)=>{const v=[];for(let k=0;k<26;k++){const t=.12+.76*k/25,x=pA.x+(pB.x-pA.x)*t,y=pA.y+(pB.y-pA.y)*t,dx=cx-x,dy=cy-y,dl=Math.hypot(dx,dy)||1,c=at(x-dx/dl*depth,y-dy/dl*depth);if(c)v.push(c)}
+    if(v.length<16)return 0;const m=[0,1,2].map(c=>{const a=v.map(u=>u[c]).sort((x,y)=>x-y);return a[a.length>>1]});return v.filter(u=>Math.hypot(u[0]-m[0],u[1]-m[1],u[2]-m[2])<42).length/v.length};
+  const corners=Ls=>[0,1,2,3].map(i=>inter(Ls[(i+3)%4],Ls[i])),lines0=lines.slice();
+  const fit=tight=>{lines=lines0.slice();
   for(let it=0;it<2;it++)for(let i=0;i<4;i++){
     const cur=lines[i],P0=corners(lines);if(P0.some(p=>!p))break;
     const p1=P0[i],p2=P0[(i+1)%4],sl=Math.hypot(p2.x-p1.x,p2.y-p1.y),out=Math.sign(cur[0]*cx+cur[1]*cy-cur[2])*-1||1;
@@ -674,28 +690,36 @@ function detectQuad(cv,src,maxSide){
     for(const[x1,y1,x2,y2,len,a]of segs){
       const dA=Math.abs((((a-sang)%Math.PI)+Math.PI*1.5)%Math.PI-Math.PI/2);if(dA>10*Math.PI/180||len<sl*.2)continue;
       const off=((x1+x2)/2*cur[0]+(y1+y2)/2*cur[1]-cur[2])*out;if(off<-.03*md||off>.12*md)continue;
+      if(tight===2&&off>.015*md)continue; // lined up in the frame: the card's outline is known, only square it up
+      if(tight&&off>.02*md&&(off>BORDER||evenBand(p1,p2,off/2)<.7))continue; // not across a border: that line belongs to a case, not to the card
       const L2=lineThrough({x:x1,y:y1},{x:x2,y:y2}),T=lines.slice();T[i]=L2;const P=corners(T);if(P.some(p=>!p))continue;
       const sc2=side(P[i],P[(i+1)%4])+Math.max(0,off)/md;if(sc2>bestS+.02){bestS=sc2;bestL=L2}}
     lines[i]=bestL}
-  const R=corners(lines);
+  return corners(lines)};
+  const R=fit(framed?2:false);
   // keep the refined shape only if it's still card-like: opposite sides nearly parallel, sane aspect, similar size
   const ang=(a,b)=>Math.atan2(b.y-a.y,b.x-a.x),dA=(x,y)=>{let d=Math.abs(x-y)%Math.PI;return Math.min(d,Math.PI-d)};
   const sane=P=>{if(!P.every(p=>p&&p.x>-w*.05&&p.x<w*1.05&&p.y>-h*.05&&p.y<h*1.05))return false;
     for(let i=0;i<4;i++)if(dA(ang(P[i],P[(i+1)%4]),ang(Q[i],Q[(i+1)%4]))>.13)return false; // no side swings more than ~7°
     const o=orderQuad(P),d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),as=((d(o[0],o[1])+d(o[3],o[2]))/2)/((d(o[0],o[3])+d(o[1],o[2]))/2);
     const ra=polyArea(P)/polyArea(Q);return as>.6&&as<.82&&ra>.85&&ra<1.6};
-  if(sane(R))Q=R;
+  const Q0=Q;let inCase=framed,bqOut=best.bq;if(sane(R))Q=R;
+  if(!framed&&!plain){let R2=null;try{R2=fit(true)}catch(e){} // the same fit, but never out across anything that is not a card's border
+    if(R2&&R2.every(p=>p)){const saneT=P=>{const oq=orderQuad(P),d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),as=((d(oq[0],oq[1])+d(oq[3],oq[2]))/2)/((d(oq[0],oq[3])+d(oq[1],oq[2]))/2);return as>.64&&as<.8};
+      const shrink=polyArea(R2)/polyArea(Q);
+      if(shrink<.93&&shrink>.45&&saneT(R2)){const b1=border(Q),b2=border(R2);bqOut=b1;
+        if(b2>=.45&&b2>=b1+.15){Q=R2;inCase=true;bqOut=b2}}}} // the smaller outline has a real border inside all four sides and the bigger one has not: the bigger one is a case
   const ar=Math.abs(Q.reduce((t,p,i)=>{const q=Q[(i+1)%4];return t+p.x*q.y-q.x*p.y},0))/2/(w*h);
-  return {quad:Q.map(p=>({x:p.x/sc,y:p.y/sc})),cov:best.cov,area:ar,bq:best.bq};
+  return {quad:Q.map(p=>({x:p.x/sc,y:p.y/sc})),cov:best.cov,area:ar,bq:inCase?bqOut:best.bq,inCase,framed};
 }
 function polyArea(q){return Math.abs(q.reduce((t,p,i)=>{const n=q[(i+1)%4];return t+p.x*n.y-n.x*p.y},0))/2}
-function detectCard(cv,src,maxSide){ // outline, then look inside it for a card in a case / top-loader / sleeve
-  let r=detectQuad(cv,src,maxSide);if(!r)return null;
+function detectCard(cv,src,maxSide,frame,plain){ // outline, then look inside it for a card in a case / top-loader / sleeve
+  let r=detectQuad(cv,src,maxSide,frame,plain);if(!r)return null;if(r.inCase)return r; // already the card inside its case
   for(let it=0;it<2;it++){
     const xs=r.quad.map(p=>p.x),ys=r.quad.map(p=>p.y),x0=Math.max(0,Math.min(...xs)),y0=Math.max(0,Math.min(...ys)),
       x1=Math.min(src.width,Math.max(...xs)),y1=Math.min(src.height,Math.max(...ys)),w=x1-x0,h=y1-y0;if(w<40||h<40)break;
     const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);c.getContext('2d').drawImage(src,x0,y0,w,h,0,0,c.width,c.height);
-    let r2=null;try{r2=detectQuad(cv,c,maxSide)}catch(e){}
+    let r2=null;try{r2=detectQuad(cv,c,maxSide,null,true)}catch(e){}
     if(!r2)break;const q2=r2.quad.map(p=>({x:p.x+x0,y:p.y+y0})),ratio=polyArea(q2)/polyArea(r.quad);
     const o=orderQuad(q2),dd=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),asp=((dd(o[0],o[1])+dd(o[3],o[2]))/2)/((dd(o[0],o[3])+dd(o[1],o[2]))/2);
     const qx=q2.map(p=>p.x),qy=q2.map(p=>p.y),upright=(Math.max(...qy)-Math.min(...qy))>(Math.max(...qx)-Math.min(...qx))*1.15;
@@ -718,24 +742,24 @@ function warp(cv,src,quad,out){
 }
 function darkShare(c){const o=document.createElement('canvas');o.width=60;o.height=84;const g=o.getContext('2d',{willReadFrequently:true});g.drawImage(c,0,0,60,84);
   const d=g.getImageData(0,0,60,84).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i]*.3+d[i+1]*.59+d[i+2]*.11<40)n++;return n/(60*84)}
-async function flatten(src,fallback,hint){
+async function flatten(src,fallback,hint,lined){ // lined: the yellow frame the card was lined up in (src pixels), if any
   const out=document.createElement('canvas');out.width=CW;out.height=CH;
   const f=fallback||{x:0,y:0,w:src.width,h:src.height},frame=document.createElement('canvas'),fk=Math.min(1,1600/f.w);
   frame.width=Math.round(f.w*fk);frame.height=Math.round(f.h*fk);frame.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,frame.width,frame.height);
   const plain=why=>{out.getContext('2d').drawImage(src,f.x,f.y,f.w,f.h,0,0,CW,CH);return {canvas:out,frame,found:false,why}};
   let cv;try{cv=(await loadCV()).cv}catch(e){return plain('edge finder failed to load')}
-  let r=null;try{r=detectCard(cv,src,900)}catch(e){}
+  let r=null;try{r=detectCard(cv,src,900,lined)}catch(e){}
   const qa=q=>Math.abs(q.reduce((t,p,i)=>{const n=q[(i+1)%4];return t+p.x*n.y-n.x*p.y},0))/2;
   const tries=[];
-  if(r)tries.push([r.quad,`${r.nested?'card found inside a case/sleeve':'card found'} (${Math.round(r.area*100)}% of area, edges ${Math.round(r.cov*100)}% visible, border ${Math.round((r.bq||0)*100)}%)`]);
+  if(r)tries.push([r.quad,`${r.framed?'card found in the frame, inside a case':r.nested||r.inCase?'card found inside a case/sleeve':'card found'} (${Math.round(r.area*100)}% of area, edges ${Math.round(r.cov*100)}% visible, border ${Math.round((r.bq||0)*100)}%)`]);
   if(hint)tries.push([hint,'used the outline locked in the live camera']);
   // when the still photo and the live outline disagree, trust whichever looks more like a card
-  if(r&&hint&&!r.nested&&(qa(r.quad)<qa(hint)*.75||quadDist(r.quad,hint)>Math.sqrt(qa(hint))*.12)&&(r.bq||0)<.3)tries.reverse();
+  if(r&&hint&&!r.nested&&!r.framed&&!r.inCase&&(qa(r.quad)<qa(hint)*.75||quadDist(r.quad,hint)>Math.sqrt(qa(hint))*.12)&&(r.bq||0)<.3)tries.reverse();
   const bad=[];
   for(const [q,why] of tries){warp(cv,src,q,out);const dk=darkShare(out);
     if(dk<.55){let why2=why;
-      if(!(r&&r.nested)){ // the outline may be a case: look for a card inside the flattened area
-        let r2=null;try{r2=detectCard(cv,out,700)}catch(e){}
+      if(!(r&&(r.nested||r.inCase))){ // the outline may be a case: look for a card inside the flattened area
+        let r2=null;try{r2=detectCard(cv,out,700,null,true)}catch(e){}
         if(r2){const ra=polyArea(r2.quad)/(CW*CH),xs=r2.quad.map(p=>p.x),cx=(Math.max(...xs)+Math.min(...xs))/2;
           if(ra>.4&&ra<.8&&Math.abs(cx-CW/2)<CW*.1&&(r2.bq||0)>=.2){const o2=document.createElement('canvas');o2.width=CW;o2.height=CH;warp(cv,out,r2.quad,o2);
             if(darkShare(o2)<.55){out.getContext('2d').drawImage(o2,0,0);why2+=' → card found inside it'}}}}
@@ -874,7 +898,7 @@ function dbgHTML(){if(!dbg)return '';return `<details class="dbg"><summary>What 
   <ul>${dbg.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>
   ${dbg.items.map(x=>`<div class="dbgi"><b>${esc(x.label)}</b>${x.img?`<img src="${x.img}" alt="">`:''}<pre>${esc(x.text)}</pre></div>`).join('')}</details>`}
 async function prepare(file,guide,hint){
-  const bmp=await createImageBitmap(file);let src=document.createElement('canvas'),inner=null;
+  const bmp=await createImageBitmap(file);let src=document.createElement('canvas'),inner=null,frame=null;const g0=guide; // g0: the yellow frame itself (the card is lined up in it)
   if(hint){ // search the yellow frame AND the live outline together, so one bad live outline can't hide the card
     const xs=hint.map(p=>p.x),ys=hint.map(p=>p.y);let x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys);
     if(guide){x0=Math.min(x0,guide.x);y0=Math.min(y0,guide.y);x1=Math.max(x1,guide.x+guide.w);y1=Math.max(y1,guide.y+guide.h)}
@@ -884,9 +908,10 @@ async function prepare(file,guide,hint){
     src.width=Math.round((x2-x)*bmp.width);src.height=Math.round((y2-y)*bmp.height);src.getContext('2d').drawImage(bmp,x*bmp.width,y*bmp.height,src.width,src.height,0,0,src.width,src.height);
     inner={x:(Math.max(0,guide.x)-x)*bmp.width,y:(Math.max(0,guide.y)-y)*bmp.height,w:Math.min(guide.w,1)*bmp.width,h:Math.min(guide.h,1)*bmp.height};
     if(hint)hint=hint.map(p=>({x:(p.x-x)*bmp.width,y:(p.y-y)*bmp.height}));
+    if(g0)frame={x:(g0.x-x)*bmp.width,y:(g0.y-y)*bmp.height,w:g0.w*bmp.width,h:g0.h*bmp.height};
   }else{src.width=bmp.width;src.height=bmp.height;src.getContext('2d').drawImage(bmp,0,0)}
   const size=`${bmp.width}×${bmp.height}`;bmp.close?.();
-  const f=await flatten(src,inner,hint);
+  const f=await flatten(src,inner,hint,frame);
   return {...f,size,area:`${src.width}×${src.height}`,why:f.why+(f.found?'':inner?' — used the frame instead':' — used the whole photo')};
 }
 let lastScan=null,_rescan=null;
@@ -1655,7 +1680,7 @@ function portraitQ(q){const xs=q.map(p=>p.x),ys=q.map(p=>p.y),w=Math.max(...xs)-
 function findCards(cv,sm){ // the biggest rectangle may be the scan box: keep looking inside it and collect upright card-shaped outlines
   const W=sm.width,H=sm.height,out=[];let cur=sm,ox=0,oy=0,sc=1;
   for(let d=0;d<4;d++){
-    let r=null;try{r=detectQuad(cv,cur,480)}catch(e){}
+    let r=null;try{r=detectQuad(cv,cur,480,null,true)}catch(e){}
     if(!r)break;
     const q=r.quad.map(p=>({x:ox+p.x*sc,y:oy+p.y*sc})),ar=polyArea(q)/(W*H);if(ar<.012)break;
     if(portraitQ(q))out.push({q,ar});
