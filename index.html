@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.30</small>
+        <small class="ver" id="ver">v0.0.31</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -257,7 +257,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.30'; // bump on every change
+const VERSION='v0.0.31'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -562,7 +562,7 @@ async function readCardNative(card,dict,need,opt){ // one read of the whole flat
   if(E&&!opt.again&&(E.w<.62||E.h<.62)){ // the card fills only a part of this picture (its print was too small to read well): read again, just that part, as large as the source allows
     const X0=Math.max(0,E.x0-.1*E.w),Y0=Math.max(0,E.y0-.1*E.h),X1=Math.min(1,E.x1+.1*E.w),Y1=Math.min(1,E.y1+.1*E.h),w2=X1-X0,h2=Y1-Y0,c2=await part(X0,Y0,X1,Y1,1/w2);
     if(c2){const r2=await readCardNative(c2,dict,need,{...opt,again:true,hi:(a,b,c,d,k)=>part(X0+a*w2,Y0+b*h2,X0+c*w2,Y0+d*h2,k/w2)});
-      if(r2){const b=r2.box||{x0:0,y0:0,x1:1,y1:1};r2.box={x0:X0+b.x0*w2,y0:Y0+b.y0*h2,x1:X0+b.x1*w2,y1:Y0+b.y1*h2};return r2}}}
+      if(r2){const b=r2.box||{x0:0,y0:0,x1:1,y1:1};r2.box={x0:X0+b.x0*w2,y0:Y0+b.y0*h2,x1:X0+b.x1*w2,y1:Y0+b.y1*h2};r2.ln=(r2.ln||[]).map(l=>l.y0==null?l:{...l,x0:X0+l.x0*w2,x1:X0+l.x1*w2,y0:Y0+l.y0*h2,y1:Y0+l.y1*h2});return r2}}}
   const L=lines.filter(l=>l.t&&l.y0!=null).map(l=>({t:l.t,x:(l.x0+l.x1)/2,y:(l.y0+l.y1)/2})).sort((a,b)=>a.y-b.y||a.x-b.x),R=rowsOf(lines);
   if(dbg&&!opt.quiet)dbg.items.push({label:`App text reader (${r.ms} ms)`+dbgTag,img:thumb(card),text:L.map(l=>`${Math.round(l.y*100)}%  ${l.t}`).join('\n')||'(nothing)'});
   let name=null,num=null,side='',reg=regionIn(R.filter(l=>l.y<.2).map(l=>l.t).join(' '));
@@ -586,7 +586,7 @@ async function readCardNative(card,dict,need,opt){ // one read of the whole flat
   if(need.name&&!(name&&name.sim>=.7)){const b=await look(await zoom(-.06,-.14,1.06,.2,1.5),'top of the card, wider'),t=b?rowsOf(b.lines).map(x=>x.t).join('\n')||b.text||'':'',n=t&&snapName(t,dict);
     if(n&&(!name||n.sim>name.sim))name=n;reg=reg||regionIn(t)}
   if(name&&reg)name=regionUp(name,reg,dict);
-  return {num,numText:(r.text||'')+more,name:name&&name.sim>=.7?name:null,raw:((r.text||'')+more).replace(/\s+/g,' ').trim(),native:true,region:reg,alts,looks,box:E?{x0:E.x0,y0:E.y0,x1:E.x1,y1:E.y1}:null}}
+  return {num,numText:(r.text||'')+more,name:name&&name.sim>=.7?name:null,raw:((r.text||'')+more).replace(/\s+/g,' ').trim(),native:true,region:reg,alts,looks,box:E?{x0:E.x0,y0:E.y0,x1:E.x1,y1:E.y1}:null,ln:r.lines}}
 const lazyTess={async setParameters(...a){return (await realTess()).setParameters(...a)},async recognize(...a){return (await realTess()).recognize(...a)}}; // in the app the built-in reader is only loaded if the native one comes up empty
 function loadTess(){return NATIVE?Promise.resolve(lazyTess):realTess()}
 const awakeWhy=new Set();function keepOn(why,on){on?awakeWhy.add(why):awakeWhy.delete(why);try{NATIVE&&NATIVE.keepAwake&&NATIVE.keepAwake(awakeWhy.size>0)}catch(e){}}
@@ -1955,13 +1955,27 @@ async function fastPhotoRead(alive=()=>true){ // quick reads weren't enough: one
 const ENRX=/^(basic )?(grass|fire|water|lightning|psychic|fighting|darkness|metal|fairy) energy$/i,ENERGY={grass:'Grass',fire:'Fire',water:'Water',lightning:'Lightning',psychic:'Psychic',fighting:'Fighting',darkness:'Darkness',metal:'Metal',fairy:'Fairy',unknown:'?'},SVE_ORDER=['grass','fire','water','lightning','psychic','fighting','darkness','metal'];
 const energyName=t=>t==='unknown'?'Basic Energy (type?)':`Basic ${ENERGY[t]} Energy`;
 function basicEnergy(raw){ // a basic Energy card's text is the word ENERGY (or nothing but the copyright line) — special Energy cards carry rules text and a number/total
-  const t=(raw||'').replace(/\s+/g,' ').trim();if(/\d{1,3}\s*\/\s*\d{2,3}/.test(t))return null;
-  const CR=/pok.?.?m|nint|tendo|creat|frea|game/i; // the copyright line, however the small print was misread
-  if(!/energy|\bSVE\s*EN\b/i.test(t)&&(t.match(new RegExp(CR.source,'gi'))||[]).length<2)return null;
-  const words=t.replace(/[^A-Za-z ]/g,' ').split(/\s+/).filter(w=>w.length>3&&!CR.test(w)&&!/^(basic|energy|sveen|meeen|illus)$/i.test(w));
-  if(words.length>3)return null; // more words than a basic Energy has
-  const m=t.match(/\b(SVE|MEE)\s*(?:EN)?\s*0*(\d{1,3})\b/i),y=t.match(/(20[0-3]\d)\s*(?:pok|p0k|nint)/i)||t.match(/[©@]\s?(20[0-3]\d)\b/);
-  return {n:m?+m[2]:null,set:m?m[1].toLowerCase():/\bSVE\s*EN\b/i.test(t)?'sve':/\bMEE\s*EN\b/i.test(t)?'mee':null,basic:/\bbasic\b/i.test(t),year:y?+y[1]:null}} // set mark + number (Scarlet & Violet on), the word "Basic" (printed on the card since Scarlet & Violet), the © year
+  let t=(raw||'').replace(/\s+/g,' ').trim();if(/\d{1,3}\s*\/\s*\d{2,3}/.test(t))return null;
+  if(/\bHP\b|\d\s*HP\b|weakness|resistance|retreat|\btrainer\b|supporter|stadium|\bitem\b|special|\bstage\b|evolves|ability|attach/i.test(t))return null; // words no basic Energy carries
+  t=t.replace(/\b((?:SVE|MEE)\s*[A-Za-z]{0,2}\s*)([Oo0-9]{2,4})\b/gi,(m,a,b)=>a+b.replace(/[Oo]/g,'0')); // "SVEEN O06": the reader takes zeros for the letter O
+  const CR=/pok.?.?m|nint|tendo|creat|frea|game/i,nCR=(t.match(new RegExp(CR.source,'gi'))||[]).length,mark=/\b(SVE|MEE)/i.test(t); // the copyright line, however the small print was misread · the set mark of the Energy sets
+  if(!/energy/i.test(t)&&!mark&&nCR<2)return null;
+  const own=/^(bas[a-z]{0,3}|[a-z]?ener[a-z]{0,3}|sve[a-z]{0,3}|mee[a-z]{0,3}|illus[a-z]*|pok[a-z]*)$/i; // its own few words, also when a letter or two came out wrong ("BasC", "SVEDN", "Enerqy")
+  const words=[...new Set(t.replace(/[^A-Za-z ]/g,' ').split(/\s+/).filter(w=>w.length>3&&!CR.test(w)&&!own.test(w)).map(w=>w.toLowerCase()))];
+  if(words.length>(/energy/i.test(t)&&(mark||nCR>=2||/\bbasic\b/i.test(t))?6:3))return null; // more other words than a basic Energy has (a few stray ones are allowed when the rest is plainly an Energy)
+  const m=t.match(/\b(SVE|MEE)\s*[A-Za-z]{0,2}\s*0*(\d{1,3})\b/i),y=t.match(/(20[0-3]\d)\s*(?:pok|p0k|nint)/i)||t.match(/[©@]\s?(20[0-3]\d)\b/);
+  return {n:m?+m[2]:null,set:m?m[1].toLowerCase():/\bSVE/i.test(t)?'sve':/\bMEE/i.test(t)?'mee':null,basic:/\bbas[il1]c\b/i.test(t),year:y?+y[1]:null}} // set mark + number (Scarlet & Violet on), the word "Basic" (printed on the card since Scarlet & Violet), the © year
+function enTight(card,lines){ // the outline was a guess and the picture shows more than the card: an Energy's own print says where it is — the word ENERGY sits in its top bar, the © line runs along its bottom edge → the card alone, or null
+  try{const CRg=/pok.?.?m|nint|tendo|creat|frea|game/gi,L=(lines||[]).filter(l=>l&&l.t&&l.y0!=null);if(L.length<2)return null;
+    const top=L.filter(l=>/ener|bas[il1]c/i.test(l.t)).sort((a,b)=>a.y0-b.y0)[0],cr=L.filter(l=>(l.t.match(CRg)||[]).length>=2).sort((a,b)=>b.y0-a.y0)[0];if(!top||!cr)return null;
+    // measured on both designs: the top bar's lettering sits 4.9% down the card and starts 4.8% in from its left edge; the © line sits 98.6% down, centred. (Scarlet & Violet: if the top bar wasn't read, the first line is the big name under it, 10.6% down — told by its taller letters.)
+    const W=card.width,H=card.height,yt=(top.y0+top.y1)/2*H,yb=(cr.y0+cr.y1)/2*H;let at=.049,hc=(yb-yt)/(.986-at);if((top.y1-top.y0)*H>.03*hc&&/bas[il1]c/i.test(top.t)){at=.106;hc=(yb-yt)/(.986-at)}
+    const wc=hc/1.397;if(hc<.3*H||hc>1.15*H)return null;
+    const xl=Math.min(...L.filter(l=>Math.abs((l.y0+l.y1)/2*H-yt)<.03*hc).map(l=>l.x0))*W,whole=/pok/i.test(cr.t)&&/frea|game/i.test(cr.t)&&(cr.x1-cr.x0)*W>.3*wc;
+    const cx=whole?(cr.x0+cr.x1)/2*W:xl+(at>.1?.44:.452)*wc,x0=cx-wc/2,y0=yt-at*hc;
+    if(x0<-.06*wc||y0<-.06*hc||x0+wc>W+.06*wc||y0+hc>H+.06*hc)return null; // it would lie outside the picture: those lines were not what they seemed
+    const c=document.createElement('canvas');c.width=1100;c.height=1536;const g=c.getContext('2d');g.imageSmoothingQuality='high';g.fillStyle='#888';g.fillRect(0,0,1100,1536);
+    const sx=Math.max(0,x0),sy=Math.max(0,y0),ex=Math.min(W,x0+wc),ey=Math.min(H,y0+hc);g.drawImage(card,sx,sy,ex-sx,ey-sy,(sx-x0)/wc*1100,(sy-y0)/hc*1536,(ex-sx)/wc*1100,(ey-sy)/hc*1536);return c}catch(e){return null}}
 function rgb2hsv(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0;if(d){h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;if(h<0)h+=360}return [h,mx?d/mx:0,mx]}
 function energyLook(card,frame){ // the colour of the artwork around the symbol, after taking out the room's light (the white of the box around the card)
   let gr=1,gg=1,gb=1,wb=false;
@@ -2019,7 +2033,7 @@ function enBorder(card){ // what the flattened picture itself shows of the print
       let above=0;for(let y=i-1;y>=0&&rows[y]>=1;y--)above++;const len=(j-i)/H,ok=j<N&&j<=.18*H&&len<=.13&&((len>=.03&&above>=.025*H)||(len>=.07&&i<=.03*H)); // (a band that runs out of the top fifth is artwork glow, not a bar)
       if(ok&&!name){name=true;bar=`${(i/H*100).toFixed(1)}–${(j/H*100).toFixed(1)}% with ${(above/H*100).toFixed(1)}% light above`}i=j+1}
     return {name,yel,dbg:`name bar ${name?bar:'none'} · yellow rows top ${tY} bottom ${bY}, columns left ${lY} right ${rY}`}}catch(e){return null}}
-const ESN=32,symCv=document.createElement('canvas');let ENPIC=(z=>z&&z.v===2?z.p:null)(load('cv.enpic',null)),ENSYM=null,ENSRC={},ENOWN=load('cv.enown',{})||{},enBusy=null,enTried=0,enMoreT=0;
+const ESN=32,symCv=document.createElement('canvas');let ENPIC=(z=>z&&z.v===2?z.p:null)(load('cv.enpic',null)),ENSYM=null,ENSRC={},ENOWN=load('cv.enown',{})||{},enBusy=null,enTried=0,enMoreT=0,enWhy='';
 const sym2s=a=>{let z='';for(let i=0;i<a.length;i++)z+=String.fromCharCode(Math.max(-127,Math.min(127,Math.round(a[i]*40)))&255);return btoa(z)},s2sym=z=>{const b=atob(z),o=new Float32Array(b.length);for(let i=0;i<b.length;i++)o[i]=((b.charCodeAt(i)<<24)>>24)/40;return o};
 try{const z=load('cv.ensym',null);if(z&&z.v===2&&z.s){ENSYM={};ENSRC=z.src||{};for(const k in z.s){const a=s2sym(z.s[k]);if(a.length===ESN*ESN)ENSYM[k]=a}}}catch(e){ENSYM=null}
 function saveSym(){if(!ENSYM)return;const z={};for(const k in ENSYM)z[k]=sym2s(ENSYM[k]);save('cv.ensym',{v:2,s:z,src:ENSRC})}
@@ -2045,30 +2059,33 @@ function energySymbol(card,loose){ // the big symbol in the middle of the card �
 function enMigrate(){ // Energies already in the tray or the vault: the official picture of their printing, when there is one
   let a=false,b=false;const fix=(x,vault)=>{if(!x.energy)return false;const pic=/^(sve|mee)-\d{3}$/.test(x.pr||'')&&ENPIC&&ENPIC[x.pr];
     if(pic){if(x.img===pic.img)return false;x.img=pic.img;if(vault)x.imgLarge=pic.big;return true}
-    if(!x.pr&&/^https?:/.test(x.img||'')){ // counted before printings were told apart; v0.0.30 gave these a picture found by name, which is a rare gold print. Now: the plain Scarlet & Violet picture, or none
+    if(!x.pr&&/^https?:/.test(x.img||'')){ // counted before printings were told apart; v0.0.29 gave these a picture found by name, which is a rare gold print. Now: the plain Scarlet & Violet picture, or none
       const i=SVE_ORDER.indexOf(x.energy),pl=i>=0&&ENPIC&&ENPIC['sve-'+pad3(i+1)],want=pl?pl.img:'';if(x.img===want)return false;x.img=want;if(vault)x.imgLarge=pl?pl.big:'';return true}
     return false};
   for(const x of tray)if(fix(x,false))a=true;for(const x of cards)if(fix(x,true))b=true;
   if(a)save('cv.tray',tray);if(b){save(K.cards,cards);try{touch('main');renderAll()}catch(e){}}}
-async function enPicOf(id,type){ // one Energy card of the database, by its number → its picture (null if the database has no such card, no picture for it, or another type under that number)
-  const f=await dex('/cards/'+id);if(!f||!f.image||!/energy/i.test(f.name||'')||(type&&!new RegExp(ENERGY[type],'i').test(f.name)))return null;return {img:f.image+'/low.webp',big:f.image+'/high.webp'}}
+async function enPicOf(id,type){ // one Energy card of the database, by its number → its picture, or {no: why not}
+  let f;try{f=await dex('/cards/'+id)}catch(e){return {no:'lookup failed ('+(e&&e.message||e)+')'}}
+  if(!f)return {no:'not in the card database'};if(!/energy/i.test(f.name||'')||(type&&!new RegExp(ENERGY[type],'i').test(f.name)))return {no:`the database has “${f.name}” under that number`};
+  if(!f.image)return {no:'in the card database, but without a picture'};return {img:f.image+'/low.webp',big:f.image+'/high.webp'}}
 function enMore(){clearTimeout(enMoreT);enMoreT=setTimeout(async()=>{ // other numbered printings you have counted (crystal, Black & White style, Mega Evolution …): their own pictures
     const want=[...new Set([...tray,...cards].filter(x=>x.energy&&/^(sve|mee)-\d{3}$/.test(x.pr||'')&&!(ENPIC&&ENPIC[x.pr])).map(x=>x.pr))];if(!want.length)return;let n=0;
-    for(const id of want){try{const pic=await enPicOf(id,null);if(pic){ENPIC=ENPIC||{};ENPIC[id]=pic;n++}}catch(e){}}
+    for(const id of want){try{const pic=await enPicOf(id,null);if(pic&&!pic.no){ENPIC=ENPIC||{};ENPIC[id]=pic;n++}}catch(e){}}
     if(n){save('cv.enpic',{v:2,t:Date.now(),p:ENPIC});enMigrate();try{if($('sheet').classList.contains('open')&&tray.length)trayView()}catch(e){}}},1500)}
 function energyRefs(force){ // the official pictures of the plain Scarlet & Violet Energies, SVE 001–008 (by card number), and the symbol in the middle of each — fetched once, kept on this device for a month
   if(enBusy)return enBusy;const have=load('cv.enpic',null),all=()=>SVE_ORDER.every((t,i)=>ENPIC&&ENPIC['sve-'+pad3(i+1)]&&ENSYM&&ENSYM[t]&&ENSRC[t]==='official');
-  if(!force&&((have&&have.v===2&&Date.now()-have.t<30*864e5&&all())||Date.now()-enTried<6e5)){enMigrate();enMore();return Promise.resolve()}enTried=Date.now(); // (not all eight found a moment ago: no need to ask again every time the camera opens)
-  enBusy=(async()=>{const p={...(ENPIC||{})},got=[],sy=[];
+  if(!force&&((have&&have.v===2&&Date.now()-have.t<30*864e5&&all())||Date.now()-enTried<6e5)){enMigrate();enMore();if(!enWhy)enWhy=`${SVE_ORDER.filter((t,i)=>ENPIC&&ENPIC['sve-'+pad3(i+1)]).length} of 8 official pictures on this device (looked up earlier)`;return Promise.resolve()}enTried=Date.now(); // (not all eight found a moment ago: no need to ask again every time the camera opens)
+  enBusy=(async()=>{const p={...(ENPIC||{})},got=[],sy=[],no={};
     for(let i=0;i<8;i++){const type=SVE_ORDER[i],id='sve-'+pad3(i+1);try{
-      const pic=await enPicOf(id,type);if(!pic)continue;p[id]=pic;got.push(id);
-      let im=null;try{im=await timeout(loadPic(pic.big),9000,'picture')}catch(e){im=await timeout(loadPic(pic.img),9000,'picture')}
+      const pic=await enPicOf(id,type);if(pic.no){(no[pic.no]=no[pic.no]||[]).push(id);continue}p[id]=pic;got.push(id);
+      let im=null;try{im=await timeout(loadPic(pic.big),9000,'picture')}catch(e){try{im=await timeout(loadPic(pic.img),9000,'picture')}catch(e2){(no['picture listed but it didn’t load']=no['picture listed but it didn’t load']||[]).push(id);continue}}
       const c=document.createElement('canvas');c.width=600;c.height=838;c.getContext('2d').drawImage(im,0,0,600,838);
-      const r=symCentre(c);if(r){ENSYM=ENSYM||{};ENSYM[type]=r;ENSRC[type]='official';sy.push(ENERGY[type])}}catch(e){}}
+      const r=symCentre(c);if(r){ENSYM=ENSYM||{};ENSYM[type]=r;ENSRC[type]='official';sy.push(ENERGY[type])}}catch(e){(no['error: '+(e&&e.message||e)]=no['error: '+(e&&e.message||e)]||[]).push(id)}}
     ENPIC=p;save('cv.enpic',{v:2,t:Date.now(),p});saveSym();enMigrate();enMore();
-    if(fastMode)flog(`energy pictures: ${got.length} of 8 official pictures found${got.length?' ('+got.join(' ')+')':''} · symbols taken from them: ${sy.join(', ')||'none'}${ENSYM?' · symbols known in all: '+Object.keys(ENSYM).map(t=>ENERGY[t]+(ENSRC[t]==='official'?'':' ('+(ENSRC[t]||'?')+')')).join(', '):''}`)})().catch(()=>{}).then(()=>{enBusy=null});
+    enWhy=`the card database lists a picture for ${got.length} of the 8 plain Energies (SVE 001–008)${Object.keys(no).length?' · '+Object.entries(no).map(([k,v])=>`${v.length===8?'all eight':v.join(' ')}: ${k}`).join(' · '):''} · symbols from them: ${sy.join(', ')||'none'}`;
+})().catch(e=>{enWhy='lookup stopped: '+(e&&e.message||e)}).then(()=>{enBusy=null});
   return enBusy}
-function energyCard(en,card,frame,loose,era){const L=energyLook(card,frame),byC=energyType(L),S=energySymbol(card,loose),nref=ENSYM?Object.keys(ENSYM).length:0;
+function energyCard(en,card,frame,loose,era,byPrint){const L=energyLook(card,frame),byC=energyType(L),S=energySymbol(card,loose),nref=ENSYM?Object.keys(ENSYM).length:0;
   const dk=!!S&&S.type==='darkness',ok=!!S&&S.score>=(dk?.8:.7)+(nref>=8?0:.05)&&S.score-S.next>=(dk?.2:.12); // the symbol is the type when it is a clear match, ahead of the next one. Darkness has to match better than the others: a hand, a glare or anything dark and round over the middle looks a little like it
   const eb=loose?null:enBorder(card),border=eb&&eb.name?'g':era==='y'||(eb&&(eb.yel||eb.old))?(era==='g'?null:'y'):era==='g'?'g':null,fam=en.set||(en.n?'sve':en.basic?'sve':border==='g'?'sve':null),inSet=!!fam&&en.n>=1&&en.n<=ENSETS[fam].n; // grey border / the word "Basic" / a set mark: a numbered Energy set
   const byN=inSet?SVE_ORDER[(en.n-1)%8]:null,bySym=ok?S.type:null,type=bySym||(byN&&(en.n<=8||!byC.sure)?byN:byC.sure?byC.type:byN||byC.type); // then the printed number, then the colour
@@ -2083,8 +2100,9 @@ function energyCard(en,card,frame,loose,era){const L=energyLook(card,frame),byC=
   let sym='';if(!loose&&(border||fam)){const w=symCentre(card);if(w){sym=sym2s(w); // a clean look at this card's symbol
       if(byN&&byN===type&&ENSRC[type]!=='official'&&(!ENSYM||!ENSYM[type])){ENSYM=ENSYM||{};ENSYM[type]=w;ENSRC[type]='scan';saveSym();flog(`symbol of ${ENERGY[type]} learned from this card (its printed number says which type it is)`)}}}
   let img=P.dexId&&ENPIC&&ENPIC[P.dexId]?ENPIC[P.dexId].img:'';if(P.dexId&&!img)enMore();
-  if(!img){img=ENOWN[id]||'';if(!img&&!loose){const t=document.createElement('canvas');t.width=260;t.height=Math.round(260*card.height/card.width);t.getContext('2d').drawImage(card,0,0,t.width,t.height);img=t.toDataURL('image/jpeg',.78); // no official picture of this printing (yet): your own photo of it
-      const k=Object.keys(ENOWN);if(k.length<40){ENOWN[id]=img;try{save('cv.enown',ENOWN)}catch(e){}}}}
+  if(!img){img=ENOWN[id]||'';if(!loose&&(!img||(ENOWN['~'+id]&&!byPrint&&border))){const t=document.createElement('canvas');t.width=260;t.height=Math.round(260*card.height/card.width);t.getContext('2d').drawImage(card,0,0,t.width,t.height);img=t.toDataURL('image/jpeg',.78); // no official picture of this printing (yet): your own photo of it — the first good one, and a cleanly outlined one replaces one that was placed by the print
+      if(Object.keys(ENOWN).length<80){ENOWN[id]=img;if(byPrint)ENOWN['~'+id]=1;else delete ENOWN['~'+id];try{save('cv.enown',ENOWN)}catch(e){}}}
+    if(!img)flog(`no picture kept for this one: its outline was a guess${loose?' and its print didn’t place it':''} — the next clean scan of this printing fills it in`)}
   return {id,energy:type,pr,name:P.name,setName:P.set,localId:P.number,setTotal:0,img,sym}}
 function trayFlash(html){const f=$('flash');f.innerHTML=html;f.classList.add('show');clearTimeout(f._t);f._t=setTimeout(()=>f.classList.remove('show'),1300)}
 function trayBeep(){try{navigator.vibrate?.(60)}catch(e){}
@@ -2113,7 +2131,10 @@ async function fastNativeRead(f,w,dict,alive,stage){ // the app: only the phone'
     try{const q=f.P.nq,N=(u,v)=>({x:q[0].x+u*(q[1].x-q[0].x)+v*(q[3].x-q[0].x),y:q[0].y+u*(q[1].y-q[0].y)+v*(q[3].y-q[0].y)}),b=r.box,nq=[N(b.x0,b.y0),N(b.x1,b.y0),N(b.x1,b.y1),N(b.x0,b.y1)],fp=cardFp(await flatWith(f.blob,nq));
       if(!alive()||!fastMode)return null;readNQ=fastReadNQ=nq;readFp=fastReadFp=fp;f.fp=fp}catch(e){}}
   if(!f.pre)flog(`frame read (${Date.now()-t0} ms): ${txt(r)}`);f.pre=null;show(r);
-  {const en=!r.num&&basicEnergy(r.raw);if(en){seen=null;return {c:energyCard(en,f.P.canvas,f.P.frame,f.P.loose,f.P.era)}}}
+  const enCard=(en,P,rr)=>{const tc=P.loose?enTight(P.canvas,rr&&rr.ln):null;if(tc)flog('outline was a guess — the card is placed by its own print (the word ENERGY at its top, the © line at its bottom)');return energyCard(en,tc||P.canvas,P.frame,tc?false:P.loose,tc?null:P.era,!!tc)};
+  let en0=!r.num&&basicEnergy(r.raw)||null;
+  if(en0){if(!f.P.loose||fastPhotoTried||enTight(f.P.canvas,r.ln)){seen=null;return {c:enCard(en0,f.P,r)}}
+    flog('an Energy — its outline was a guess and the print read off this frame doesn’t place it: one sharp photo')}
   if(r.name&&r.num){fastNote='Looking it up…';stage('looking it up');c=await fastResolve(r);if(!alive()||!fastMode)return null;if(c)return {c}}
   if(fastPhotoTried)return (r.name||r.num)&&!(r.name&&r.num)?(c=await fastResolve(r),c?{c}:null):null;
   const moved=()=>readThumb&&readQ&&Date.now()-readNowAt<600?readNow>14:null; // is the card this read started on still at its spot? (null = can't tell right now)
@@ -2128,10 +2149,11 @@ async function fastNativeRead(f,w,dict,alive,stage){ // the app: only the phone'
     const r2=bad?{num:null,name:null,raw:''}:await readCard(P.canvas,w,dict,()=>{},{num:true,name:true},{...nt,careful:true,loose:P.loose,hi:zoomer(P)});if(!alive()||!fastMode)return null; // the set number gets enlarged close-ups cut from the photo itself
     if(!bad)flog(`sharp photo read (${Date.now()-t1} ms · photo ${sh.size}${P.trust===false?' · '+P.why:''}): ${txt(r2)}`);
     if(!bad&&!r2.num&&(r2.name||r.name))flog(`no set number read — close-ups of its corner say: “${(r2.looks||'').replace(/\s+/g,' ').trim().slice(-120)||'nothing'}”`);
-    {const en=!r2.num&&!r.num&&(basicEnergy(r2.raw)||basicEnergy(r.raw)||basicEnergy((r2.raw||'')+' '+(r.raw||'')));if(en){seen=null;return bad?{c:energyCard(en,f.P.canvas,f.P.frame,f.P.loose,f.P.era)}:{c:energyCard(en,P.canvas,P.frame,P.loose,P.era||f.P.era),fp:pfp,canvas:P.canvas}}}
+    {const en=!r2.num&&!r.num&&(basicEnergy(r2.raw)||basicEnergy(r.raw)||basicEnergy((r2.raw||'')+' '+(r.raw||'')));if(en){seen=null;if(bad)return {c:enCard(en,f.P,r)};if(!P.era&&f.P.era&&!P.loose)P.era=f.P.era;return {c:enCard(en,P,r2),fp:pfp,canvas:P.canvas}}}
     if(!r2.num&&!r2.name&&!r.num&&!r.name)flog(`text seen: “${((r2.raw||'')+' '+(r.raw||'')).replace(/\s+/g,' ').trim().slice(0,90)}”`);
     if(r2.num||r2.name){r={...r,num:r2.num||r.num,name:r2.name||r.name};fp=pfp;canvas=P.canvas;show(r)}} // the photo is the sharper look: its reading wins
   else flog('no sharp photo from this camera — going by the video frame');
+  if(en0&&!r.num){seen=null;return {c:enCard(en0,f.P,r)}} // still an Energy by the frame's print, whatever the photo gave
   if(!r.name&&!r.num)return null;
   fastNote='Looking it up…';stage('looking it up');fastOpts=null;c=await fastResolve(r);if(!alive()||!fastMode)return null;
   return c?{c,fp,canvas}:null}
@@ -2143,7 +2165,7 @@ function addToTray(c){
   if(c.energy&&/-\d{4}$/.test(c.pr||'')&&!tray.some(x=>x.id===c.id)){const g=tray.find(x=>x.energy===c.energy&&x.pr==='yb');if(g){g.id=c.id;g.pr=c.pr;g.name=c.name;g.set=c.setName}} // the © year is known now: the "year not read" count of this type was this printing
   const ex=tray.find(x=>x.id===c.id);if(ex)ex.qty=(ex.qty||1)+1;
   else tray.push({tid:uid(),id:c.id,name:c.name,set:c.setName,number:c.localId+(c.setTotal?'/'+c.setTotal:''),img:c.img,qty:1,t:Date.now(),...(c.energy?{energy:c.energy,pr:c.pr||'',sym:c.sym||'',price:0,variant:'normal'}:{})});
-  if(ex&&c.energy){if(!ex.img&&c.img)ex.img=c.img;if(c.sym)ex.sym=c.sym}
+  if(ex&&c.energy){if(c.img)ex.img=c.img;if(c.sym)ex.sym=c.sym}
   saveTray();trayBeep();
   trayFlash(c.energy?`✓ ${esc(c.name)}<br><small>${esc((c.setName||'').split(' · ')[0])}${c.localId?' #'+esc(c.localId):''} · counted${ex?' · now ×'+ex.qty:''}</small>`:`✓ ${esc(c.name)}<br><small>${esc(c.setName)} · #${esc(c.localId)}${ex?' · now ×'+ex.qty:''}</small>`);
   if(c.energy)return; // counted only: nothing to look up
@@ -2165,7 +2187,7 @@ async function trayAdd(){
   for(const x of items){
     if(x.energy){if(/-\d{4}$/.test(x.pr||'')&&!cards.some(c=>c.id===x.id)){const g=cards.find(c=>c.energy===x.energy&&c.pr==='yb');if(g){g.id=x.id;g.pr=x.pr;g.name=x.name;g.set=x.set}}
       const have=cards.find(c=>c.id===x.id);n+=x.qty||1; // Energy: one entry per type and printing, just a count and a picture
-      if(have){have.qty=(have.qty||1)+(x.qty||1);have.updated=Date.now()}
+      if(have){have.qty=(have.qty||1)+(x.qty||1);have.updated=Date.now();if(x.img&&have.img!==x.img){have.img=x.img;have.imgLarge=(ENPIC&&ENPIC[x.pr]&&ENPIC[x.pr].big)||x.img}}
       else cards.push({uid:uid(),id:x.id,energy:x.energy,pr:x.pr||'',name:x.name,set:x.set||'Basic Energy',number:x.number||'',img:x.img,imgLarge:(ENPIC&&ENPIC[x.pr]&&ENPIC[x.pr].big)||x.img,variant:'normal',qty:x.qty||1,graded:null,rawPrice:0,gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()});
       continue}
     if(x.price===undefined||x.variant===undefined){try{const fu=await dex('/cards/'+encodeURIComponent(x.id)),pr=pricesOf(fu);x.variant=Object.keys(pr)[0]||(fu?.variants?.holo?'holo':'normal');x.price=rawFrom(pr,x.variant);x.tcgId=tcgIdOf(fu,x.variant);x.imgLarge=fu?.image?fu.image+'/high.webp':''}catch(e){x.variant=x.variant||'normal'}}
@@ -2255,7 +2277,7 @@ async function startCam(fast){
   keepOn('cam',true);
   fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastWhy='';fastNote='';noCardN=0;unsteadyN=0;
   preEpoch++;preBusy=false;bgBusy=false;fastLastAt=0;cardAt=0;shooting=false;$('shoot').disabled=false;waitRef=null;waitQ=null;readThumb=null;readQ=null;waitN=0;waitBoost=0;lastThumb=null;prevR=null;coverN=0;settleN=0;wakeAt=0;wakeGrab=false;fastCovered='';readThumb=null; // a read left over from the last time the camera was open must not block this one
-$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;stackQ=null;energyRefs();idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
+$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;stackQ=null;energyRefs().then(()=>{if(fastMode)flog(`energy pictures: ${enWhy||'not looked up yet'} · symbols known: ${ENSYM&&Object.keys(ENSYM).length?Object.keys(ENSYM).map(t=>ENERGY[t]+(ENSRC[t]==='official'?'':' ('+(ENSRC[t]==='you'?'taught by you':'learned from a scan')+')')).join(', '):'none'} · own photos kept: ${Object.keys(ENOWN).filter(k=>k[0]!=='~').length}`)});idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
   try{
