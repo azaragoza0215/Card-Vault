@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.27</small>
+        <small class="ver" id="ver">v0.0.28</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -256,7 +256,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.27'; // bump on every change
+const VERSION='v0.0.28'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -549,17 +549,27 @@ function pickNum(seen){ // several looks at the set number: two that agree win; 
 let nativeAt=0; // when the app's reader last answered
 async function readCardNative(card,dict,need,opt){ // one read of the whole flattened card: the name is on the top rows, the number on the bottom ones
   opt=opt||{};const r=await nativeOcr(card,1100);if(!r||!r.lines)return null;nativeAt=Date.now();
-  const L=r.lines.filter(l=>l.t&&l.y0!=null).map(l=>({t:l.t,x:(l.x0+l.x1)/2,y:(l.y0+l.y1)/2})).sort((a,b)=>a.y-b.y||a.x-b.x),R=rowsOf(r.lines);
+  let E=null,lines=r.lines; // opt.loose: the outline was a guess and shows more than the card — then the card is where its print is (name row at the top of the print, set number at its bottom)
+  if(opt.loose){const T=r.lines.filter(l=>l.t&&l.t.trim().length>1&&l.y0!=null);
+    if(T.length>=3){const x0=Math.min(...T.map(l=>l.x0)),x1=Math.max(...T.map(l=>l.x1)),y0=Math.min(...T.map(l=>l.y0)),y1=Math.max(...T.map(l=>l.y1)),w=x1-x0,h=y1-y0;
+      if(w>.15&&h>.15){E={x0:Math.max(0,x0-.06*w),x1:Math.min(1,x1+.06*w),y0:Math.max(0,y0-.04*h),y1:Math.min(1,y1+.02*h)};E.w=E.x1-E.x0;E.h=E.y1-E.y0;
+        lines=r.lines.map(l=>l.y0==null?l:{...l,x0:(l.x0-E.x0)/E.w,x1:(l.x1-E.x0)/E.w,y0:(l.y0-E.y0)/E.h,y1:(l.y1-E.y0)/E.h})}}}
+  const part=async(x0,y0,x1,y1,k)=>{let c=null;if(opt.hi){try{c=await opt.hi(x0,y0,x1,y1,k)}catch(e){}} // a piece of this picture, enlarged k times: cut from the photo itself when there is one (more detail than the flattened card, and a little beyond its edges)
+    if(!c){const a=Math.max(0,x0),b=Math.max(0,y0),e=Math.min(1,x1),f=Math.min(1,y1),kk=Math.min(k,E?3:2);c=document.createElement('canvas');c.width=Math.max(8,Math.round((e-a)*card.width*kk));c.height=Math.max(8,Math.round((f-b)*card.height*kk));
+      const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(card,a*card.width,b*card.height,(e-a)*card.width,(f-b)*card.height,0,0,c.width,c.height)}
+    return c};
+  if(E&&!opt.again&&(E.w<.62||E.h<.62)){ // the card fills only a part of this picture (its print was too small to read well): read again, just that part, as large as the source allows
+    const X0=Math.max(0,E.x0-.1*E.w),Y0=Math.max(0,E.y0-.1*E.h),X1=Math.min(1,E.x1+.1*E.w),Y1=Math.min(1,E.y1+.1*E.h),w2=X1-X0,h2=Y1-Y0,c2=await part(X0,Y0,X1,Y1,1/w2);
+    if(c2){const r2=await readCardNative(c2,dict,need,{...opt,again:true,hi:(a,b,c,d,k)=>part(X0+a*w2,Y0+b*h2,X0+c*w2,Y0+d*h2,k/w2)});
+      if(r2){const b=r2.box||{x0:0,y0:0,x1:1,y1:1};r2.box={x0:X0+b.x0*w2,y0:Y0+b.y0*h2,x1:X0+b.x1*w2,y1:Y0+b.y1*h2};return r2}}}
+  const L=lines.filter(l=>l.t&&l.y0!=null).map(l=>({t:l.t,x:(l.x0+l.x1)/2,y:(l.y0+l.y1)/2})).sort((a,b)=>a.y-b.y||a.x-b.x),R=rowsOf(lines);
   if(dbg&&!opt.quiet)dbg.items.push({label:`App text reader (${r.ms} ms)`+dbgTag,img:thumb(card),text:L.map(l=>`${Math.round(l.y*100)}%  ${l.t}`).join('\n')||'(nothing)'});
   let name=null,num=null,side='',reg=regionIn(R.filter(l=>l.y<.2).map(l=>l.t).join(' '));
   if(need.name)for(const top of [.14,.2,.3]){const t=R.filter(l=>l.y<top).map(l=>l.t).join('\n'),n=t&&snapName(t,dict);if(n&&(!name||n.sim>name.sim))name=n;if(name&&name.sim>=.85)break}
   if(need.num){for(const bot of [.88,.8]){for(const l of L.filter(l=>l.y>bot)){num=parseNum(l.t);if(num){side=l.x<.5?'left':'right';break}}if(num)break}
     if(!num)num=parseNum(L.filter(l=>l.y>.8).map(l=>l.t).join(' '))}
   let more='',alts=[];
-  const zoom=async(x0,y0,x1,y1,k)=>{let c=null;if(opt.hi){try{c=await opt.hi(x0,y0,x1,y1,k)}catch(e){}} // a closer look: cut from the photo itself when there is one (more detail than the flattened card, and a little beyond its edges)
-    if(!c){const a=Math.max(0,x0),b=Math.max(0,y0),e=Math.min(1,x1),f=Math.min(1,y1),kk=Math.min(k,2);c=document.createElement('canvas');c.width=Math.round((e-a)*card.width*kk);c.height=Math.round((f-b)*card.height*kk);
-      const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(card,a*card.width,b*card.height,(e-a)*card.width,(f-b)*card.height,0,0,c.width,c.height)}
-    return c};
+  const zoom=(x0,y0,x1,y1,k)=>E?part(E.x0+x0*E.w,E.y0+y0*E.h,E.x0+x1*E.w,E.y0+y1*E.h,k/E.w):part(x0,y0,x1,y1,k);
   const look=async(c,lab)=>{const b=await nativeOcr(c,1700);if(!b)return null;if(dbg&&!opt.quiet)dbg.items.push({label:`App text reader · ${lab} (${b.ms} ms)`+dbgTag,img:thumb(c),text:b.text||'(nothing)'});more+=' '+(b.text||'');return b};
   const numIn=b=>{if(!b)return null;for(const l of (b.text||'').split(/\n+/)){const n=parseNum(l);if(n)return n}return parseNum(b.text||'')};
   if(need.num&&(!num||opt.careful)){ // the set number is the smallest print on the card: look at its corner again, enlarged
@@ -571,10 +581,11 @@ async function readCardNative(card,dict,need,opt){ // one read of the whole flat
       if(seen.length)break}
     const pick=pickNum(seen);if(pick&&num&&(pick.n!==num.n||pick.tot!==num.tot)&&dbg&&!opt.quiet)dbg.notes.push(`Set number: first read ${num.n}/${num.tot}, enlarged looks say ${pick.n}/${pick.tot} — going with ${pick.n}/${pick.tot}`);
     num=pick||num;alts=seen.filter(x=>num&&(x.n!==num.n||x.tot!==num.tot))}
+  const looks=more;
   if(need.name&&!(name&&name.sim>=.7)){const b=await look(await zoom(-.06,-.14,1.06,.2,1.5),'top of the card, wider'),t=b?rowsOf(b.lines).map(x=>x.t).join('\n')||b.text||'':'',n=t&&snapName(t,dict);
     if(n&&(!name||n.sim>name.sim))name=n;reg=reg||regionIn(t)}
   if(name&&reg)name=regionUp(name,reg,dict);
-  return {num,numText:(r.text||'')+more,name:name&&name.sim>=.7?name:null,raw:((r.text||'')+more).replace(/\s+/g,' ').trim(),native:true,region:reg,alts}}
+  return {num,numText:(r.text||'')+more,name:name&&name.sim>=.7?name:null,raw:((r.text||'')+more).replace(/\s+/g,' ').trim(),native:true,region:reg,alts,looks,box:E?{x0:E.x0,y0:E.y0,x1:E.x1,y1:E.y1}:null}}
 const lazyTess={async setParameters(...a){return (await realTess()).setParameters(...a)},async recognize(...a){return (await realTess()).recognize(...a)}}; // in the app the built-in reader is only loaded if the native one comes up empty
 function loadTess(){return NATIVE?Promise.resolve(lazyTess):realTess()}
 const awakeWhy=new Set();function keepOn(why,on){on?awakeWhy.add(why):awakeWhy.delete(why);try{NATIVE&&NATIVE.keepAwake&&NATIVE.keepAwake(awakeWhy.size>0)}catch(e){}}
@@ -1618,7 +1629,12 @@ function grabBackup(q){ // while you hold steady: keep the 3 sharpest recent fra
   if(bgBusy&&Date.now()-bgLast>4000)bgBusy=false; // a frame that never finished saving must not block every later one
   if(bgBusy||Date.now()-bgLast<(waiting?1500:600)||!v.videoWidth)return;bgBusy=true;bgLast=Date.now();
   if(fastMode){ // Fast scan: keep just the piece of the frame around the card, as it is. Turning a whole 4K frame into a JPEG and unpacking it again cost seconds per card on a phone.
-    const W=v.videoWidth,H=v.videoHeight,xs=q.map(p=>p.x*W),ys=q.map(p=>p.y*H),x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys),pw=(x1-x0)*.62,ph=(y1-y0)*.62;
+    const W=v.videoWidth,H=v.videoHeight,xs=q.map(p=>p.x*W),ys=q.map(p=>p.y*H);let x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys),pad=.62;
+    { // the outline may be only a part of the card (the picture on a grey card): keep the stack's place in the piece too — or, for an outline not found by colour and no stack seen yet, the whole yellow frame
+      const st=stackQ&&Date.now()-stackQ.t<180000?stackQ.q:null,sx=st&&st.map(p=>p.x*W),sy=st&&st.map(p=>p.y*H),ov=st&&Math.min(x1,Math.max(...sx))>Math.max(x0,Math.min(...sx))&&Math.min(y1,Math.max(...sy))>Math.max(y0,Math.min(...sy));
+      if(ov){x0=Math.min(x0,...sx);y0=Math.min(y0,...sy);x1=Math.max(x1,...sx);y1=Math.max(y1,...sy)}
+      else if(!liveBlob&&guideN){x0=guideN[0]*W;y0=guideN[1]*H;x1=guideN[2]*W;y1=guideN[3]*H;pad=.04}}
+    const pw=(x1-x0)*pad,ph=(y1-y0)*pad;
     const ox=Math.max(0,Math.floor(x0-pw)),oy=Math.max(0,Math.floor(y0-ph)),cw=Math.min(W,Math.ceil(x1+pw))-ox,ch=Math.min(H,Math.ceil(y1+ph))-oy;bgBusy=false;if(cw<16||ch<16)return;
     bgFrames=bgFrames.filter(f=>Date.now()-f.t<8000);
     if(waiting||wakeGrab){bgFrames=bgFrames.filter(f=>f.reading);wakeGrab=false} // only the newest look matters: is it still the same card?
@@ -1637,6 +1653,8 @@ function grabBackup(q){ // while you hold steady: keep the 3 sharpest recent fra
   c.toBlob(b=>{bgBusy=false;if(!b||!stream)return;
     bgFrames.push({blob:b,quad:q.map(p=>({...p})),t:Date.now(),sharp,th:lastThumb&&Date.now()-lastThumbAt<600?lastThumb:null,thq:lastThumb&&Date.now()-lastThumbAt<600?lastThumbQ:null});bgFrames.sort((a,b)=>b.sharp-a.sharp);if(bgFrames.length>3)bgFrames.length=3;preRead()},'image/jpeg',.93);
 }
+const guideQ=()=>guideN?[{x:guideN[0],y:guideN[1]},{x:guideN[2],y:guideN[1]},{x:guideN[2],y:guideN[3]},{x:guideN[0],y:guideN[3]}]:null;
+let guideN=null,stackQ=null,readTrust=true,liveBlob=false; // the yellow frame in camera coordinates · where the last clearly-found card lay · was the outline of the card being read a sure one?
 let preBusy=false,seen=null,snapQ=null,fastQuick=0,preEpoch=0,preAt=0,preStage='',fastWhy='';const grabPool=[];
 function frameSrc(file){ // what a grabbed frame is: a photo/JPEG — or, in Fast scan, the piece of a video frame around the card (cv), with where it sat in the whole frame
   if(file&&file.cv)return Promise.resolve({img:file.cv,W:file.W,H:file.H,ox:file.ox,oy:file.oy,x1:file.ox+file.cv.width,y1:file.oy+file.cv.height,close(){}});
@@ -1667,16 +1685,16 @@ async function preRead(){ // read the sharpest unread backup while you're still 
           if(idleA){if(snapQ)snapQ.t=Date.now();drop();return}f.res={};return}}
       else if(idleA){drop();return}}
     if(fastMode&&!cardAt)cardAt=Date.now();
-    stage('finding the card');f.P=fastMode?await prepareFast(f.blob,f.quad):await prepare(f.blob,null,f.quad);if(!alive())return;
+    stage('finding the card');f.P=fastMode?await prepareFast(f.blob,f.quad,guideQ()):await prepare(f.blob,null,f.quad);if(!alive())return;
     if(fastMode&&f.P.nq&&f.P.why.includes('locked to'))snapQ={q:f.P.nq,base:f.quad,t:Date.now()};
-    f.fp=cardFp(f.P.canvas);if(fastMode){readThumb=f.th||null;readQ=f.thq||null;readNow=0;readNowAt=0;readFp=f.fp;readNQ=f.P.nq}
-    if(fastMode){const km=knownMatch(f.fp);if(km&&km.sure){f.known=km.k;f.res={num:null,name:null,known:km.k.id};const same=bgFrames.filter(x=>x.known&&x.known.id===km.k.id);
+    f.fp=cardFp(f.P.canvas);if(fastMode){readThumb=f.th||null;readQ=f.thq||null;readNow=0;readNowAt=0;readFp=f.fp;readNQ=f.P.nq;readTrust=f.P.trust!==false}
+    if(fastMode&&f.P.trust!==false){const km=knownMatch(f.fp);if(km&&km.sure){f.known=km.k;f.res={num:null,name:null,known:km.k.id};const same=bgFrames.filter(x=>x.known&&x.known.id===km.k.id);
       if(same.length>=2||km.d<=KNOWN_SURE*.86){flog(`memory: ${km.k.name} ${km.k.id} d${Math.round(km.d)}`);fastAccept({id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},f.fp,f.P.canvas);return}}}
-    if(fastMode&&!fastTried){const im=idxMatch(f.fp,f.P.era,load('cv.fastSet','')||null); // official pictures of every set you've indexed
-      flog(im?`picture: ${im.c.name} ${im.c.id} d${Math.round(im.d)} · next other card ${im.second===Infinity?'–':'d'+Math.round(im.second)}${im.twins.length?` · ${im.twins.length} same-picture printings`:''} · border ${f.P.era||'?'} · ${f.P.why}`:`picture: nothing to compare (${Object.keys(IDX).length} sets indexed) · border ${f.P.era||'?'} · ${f.P.why}`);
+    if(fastMode&&!fastTried){const im=f.P.trust!==false?idxMatch(f.fp,f.P.era,load('cv.fastSet','')||null):null; // official pictures of every set you've indexed (only when the card's outline is a sure one: a guessed outline shows wall and stack too)
+      flog(f.P.trust===false?`picture: not compared · ${f.P.why}`:im?`picture: ${im.c.name} ${im.c.id} d${Math.round(im.d)} · next other card ${im.second===Infinity?'–':'d'+Math.round(im.second)}${im.twins.length?` · ${im.twins.length} same-picture printings`:''} · border ${f.P.era||'?'} · ${f.P.why}`:`picture: nothing to compare (${Object.keys(IDX).length} sets indexed) · border ${f.P.era||'?'} · ${f.P.why}`);
       if(im&&im.sure){flog('→ added by picture alone');fastAccept(im.c,f.fp,f.P.canvas);return}
       if(im&&im.maybe){fastTried=1;fastReadFp=f.fp;fastReadNQ=f.P.nq;fastNote='Checking…';stage('quick read');const list=im.list.filter(x=>x.d<=IDX_MAYBE),t0=Date.now();let r={num:null,name:null},pk={};
-        try{if(NATIVE){r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true,noTess:true});pk=idxConfirm(list,r)} // the app's reader gets name and number in one look
+        try{if(NATIVE){r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{fast:true,quiet:true,noTess:true,loose:f.P.loose,hi:zoomer(f.P)});pk=idxConfirm(list,r)} // the app's reader gets name and number in one look
           else{r=await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:false},{fast:true,quiet:true});pk=idxConfirm(list,r); // the number alone often settles it
             if(!pk.c&&alive()&&fastMode){const r2=await readCard(f.P.canvas,w,dict,()=>{},{num:false,name:true},{fast:true,quiet:true});r={num:r.num,name:r2.name};pk=idxConfirm(list,r)}}}
         catch(e){flog('quick read failed: '+(e&&e.message||e))}finally{if(ep===preEpoch)fastNote=''}
@@ -1747,8 +1765,8 @@ function fastAccept(c,fp,canvas,fromRead){if(!fastMode)return;
     fastCovered='';fastClear=false;fastLastFp=readFp||fp||fastLastFp;fastLastNQ=readNQ||fastLastNQ;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;coverN=0;settleN=0;return}
   fastCovered='';fastLast=c.id;fastLastAt=Date.now();fastLastFp=readFp||fp||null;fastLastNQ=readNQ;fastClear=false;fastPhotoTried=true;bgFrames=[];seen=null;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;coverN=0;settleN=0;{const dd=idxDist(fp,c);flog(`ADDED ${c.name} · ${c.setName} #${c.localId}${dd==null?'':' · its official picture: d'+Math.round(dd)}${cardAt?` · ${((Date.now()-cardAt)/1000).toFixed(1)} s after it was noticed`:''}`);cardAt=0}
   const sure=fromRead&&c._strong;delete c._strong;
-  if(sure&&lockQ){const q=lockQ.q;track={A:polyArea(q),cx:q.reduce((s,p)=>s+p.x,0)/4,cy:q.reduce((s,p)=>s+p.y,0)/4};save('cv.track',track)} // the next card should be about this size, or a little bigger
-  addToTray(c);if(fp&&sure)learn(c,fp,'scan',canvas)} // only cards whose name AND number were read are remembered
+  if(sure&&lockQ&&readTrust&&(!guideN||polyArea(lockQ.q)<=(guideN[2]-guideN[0])*(guideN[3]-guideN[1])*1.1)){const q=lockQ.q;track={A:polyArea(q),cx:q.reduce((s,p)=>s+p.x,0)/4,cy:q.reduce((s,p)=>s+p.y,0)/4};save('cv.track',track)} // the next card should be about this size, or a little bigger
+  addToTray(c);if(fp&&sure&&readTrust)learn(c,fp,'scan',canvas)} // only cards whose name AND number were read, inside a sure outline, are remembered
 function newCard(inRead){fastQuick=0;fastOpts=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastWhy='';fastNote='';waitRef=null;waitQ=null;prevR=null;coverN=0;settleN=0;if(bgFrames.length){bgFrames=bgFrames.filter(x=>x.reading);seen=null}
   if(!inRead&&preBusy&&fastMode){preEpoch++;preBusy=false;setTimeout(preRead,50)}} // a read of the previous card is still running: its answer no longer counts
 // What the top card looks like, as a tiny picture: when that changes while we wait, a new card has been dropped on the stack
@@ -1843,17 +1861,33 @@ function snapBorder(cv,src,quad){ // quad roughly on the card (±a border's widt
     const hm=Hi.data64F,map=(x,y)=>{const z=hm[6]*x+hm[7]*y+hm[8];return {x:(hm[0]*x+hm[1]*y+hm[2])/z/k,y:(hm[3]*x+hm[4]*y+hm[5])/z/k}};
     return {quad:[map(x0,y0),map(x1,y0),map(x1,y1),map(x0,y1)],era,sides:best.n,dbg:`${era} n${best.n} sc${best.sc.toFixed(1)} grow${grow.toFixed(2)} cands ${cands.map(c=>c.length).join('/')}`}}
   finally{[f,t,H,Hi,sm,rect,rgb,lab].forEach(x=>x.delete())}}
-async function prepareFast(file,q){ // crop around the live outline (with plenty of wall around it), find the card by colour at higher resolution, flatten it
-  const S=await frameSrc(file),W=S.W,H=S.H,xs=q.map(p=>p.x*W),ys=q.map(p=>p.y*H);
-  let x0=Math.min(...xs),y0=Math.min(...ys),x1=Math.max(...xs),y1=Math.max(...ys);const pw=(x1-x0)*.6,ph=(y1-y0)*.6;
-  x0=Math.max(S.ox,x0-pw);y0=Math.max(S.oy,y0-ph);x1=Math.min(S.x1,x1+pw);y1=Math.min(S.y1,y1+ph);
-  const src=document.createElement('canvas');src.width=Math.max(8,Math.round(x1-x0));src.height=Math.max(8,Math.round(y1-y0));src.getContext('2d').drawImage(S.img,x0-S.ox,y0-S.oy,src.width,src.height,0,0,src.width,src.height);S.close();
-  const {cv}=await loadCV(),k=Math.min(1,760/Math.max(src.width,src.height)),sm=document.createElement('canvas');sm.width=Math.round(src.width*k);sm.height=Math.round(src.height*k);sm.getContext('2d').drawImage(src,0,0,sm.width,sm.height);
-  let quad=null,why='used the live outline',era=null;try{const r=blobCard(cv,sm);if(r){quad=r.quad.map(p=>({x:p.x/k,y:p.y/k}));why='card found by its colour'}}catch(e){}
-  if(!quad)quad=q.map(p=>({x:p.x*W-x0,y:p.y*H-y0}));
-  try{const sb=snapBorder(cv,src,quad);if(sb){quad=sb.quad;era=sb.era;why+=sb.sides?` · locked to its ${era==='y'?'yellow ':era==='g'?'grey ':''}border`:' · yellow border seen, not locked'}else why+=' · no border found'}catch(e){}
-  const out=document.createElement('canvas');out.width=CW;out.height=CH;warp(cv,src,quad,out);
-  return {canvas:out,found:true,why,era,nq:quad.map(p=>({x:(p.x+x0)/W,y:(p.y+y0)/H})),frame:src,size:`${W}×${H}`,area:`${src.width}×${src.height}`}}
+async function prepareFast(file,q,gq){ // crop around the live outline (with plenty of wall around it), find the card by colour at higher resolution, flatten it · gq: the yellow frame, same coordinates
+  const S=await frameSrc(file),W=S.W,H=S.H,bb=qq=>{const xs=qq.map(p=>p.x*W),ys=qq.map(p=>p.y*H);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]},ar=B=>(B[2]-B[0])*(B[3]-B[1]);
+  const st=stackQ&&Date.now()-stackQ.t<180000?bb(stackQ.q):null;let B=bb(q); // st: where the last clearly-found card lay — on a stack, this card lies there too
+  const near=!!st&&(()=>{const iw=Math.min(B[2],st[2])-Math.max(B[0],st[0]),ih=Math.min(B[3],st[3])-Math.max(B[1],st[1]);return iw>0&&ih>0&&iw*ih>=.25*Math.min(ar(B),ar(st))})();
+  if(near)B=[Math.min(B[0],st[0]),Math.min(B[1],st[1]),Math.max(B[2],st[2]),Math.max(B[3],st[3])];
+  const cut=(R,pad)=>{const pw=(R[2]-R[0])*pad,ph=(R[3]-R[1])*pad,x0=Math.max(S.ox,R[0]-pw),y0=Math.max(S.oy,R[1]-ph),x1=Math.min(S.x1,R[2]+pw),y1=Math.min(S.y1,R[3]+ph),c=document.createElement('canvas');
+    c.width=Math.max(8,Math.round(x1-x0));c.height=Math.max(8,Math.round(y1-y0));c.getContext('2d').drawImage(S.img,x0-S.ox,y0-S.oy,c.width,c.height,0,0,c.width,c.height);return {c,x0,y0}};
+  try{
+    let {c:src,x0,y0}=cut(B,.6);
+    const {cv}=await loadCV(),k=Math.min(1,760/Math.max(src.width,src.height)),sm=document.createElement('canvas');sm.width=Math.round(src.width*k);sm.height=Math.round(src.height*k);sm.getContext('2d').drawImage(src,0,0,sm.width,sm.height);
+    const like=Q=>{if(!st)return null;const xs=Q.map(p=>p.x+x0),ys=Q.map(p=>p.y+y0),R=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],r=ar(R)/ar(st);return r>=.7&&r<=1.4&&Math.hypot((R[0]+R[2])/2-(st[0]+st[2])/2,(R[1]+R[3])/2-(st[1]+st[3])/2)<(st[2]-st[0])*.2}; // about the size and place of the stack's last card? (null: nothing to compare with)
+    let quad=null,why='used the live outline',era=null,trust=false,loose=false;
+    const partOf=Q=>{if(!st)return false;const xs=Q.map(p=>p.x+x0),ys=Q.map(p=>p.y+y0),R=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],cx=(R[0]+R[2])/2,cy=(R[1]+R[3])/2;return cx>st[0]&&cx<st[2]&&cy>st[1]&&cy<st[3]&&ar(R)<.55*ar(st)}; // a colourful patch on the stack, but far smaller than the stack's cards: only the picture on a grey card
+    let byColour=false;try{const r=blobCard(cv,sm);if(r){quad=r.quad.map(p=>({x:p.x/k,y:p.y/k}));why='card found by its colour';trust=!partOf(quad);byColour=trust}}catch(e){} // a colourful patch much smaller than the stack's cards is only the picture on a grey card
+    if(!quad)quad=q.map(p=>({x:p.x*W-x0,y:p.y*H-y0}));
+    try{const sb=snapBorder(cv,src,quad);if(sb){quad=sb.quad;era=sb.era;why+=sb.sides?` · locked to its ${era==='y'?'yellow ':era==='g'?'grey ':''}border`:' · yellow border seen, not locked';if(!trust&&sb.sides>=3&&like(quad))trust=true}else why+=' · no border found'}catch(e){}
+    if(!trust){ // no colourful patch and no border to lock onto (a grey card on a light wall): the outline is a guess — a picture inside the card, or the scan box around it. Take a wider area that surely holds the whole card; the reader then goes by where the print is. Nothing of this goes into the scanner's memory.
+      let a;const xs=quad.map(p=>p.x),ys=quad.map(p=>p.y),qb=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
+      if(near){a=[Math.min(qb[0],st[0]-x0),Math.min(qb[1],st[1]-y0),Math.max(qb[2],st[2]-x0),Math.max(qb[3],st[3]-y0)];const px=(a[2]-a[0])*.08,py=(a[3]-a[1])*.08;a=[a[0]-px,a[1]-py,a[2]+px,a[3]+py];why+=' · going by where the stack is and by the print'}
+      else if(gq&&NATIVE){const g=bb(gq);({c:src,x0,y0}=cut(g,.03));a=[g[0]-x0,g[1]-y0,g[2]-x0,g[3]-y0];why+=' · going by the whole frame and by the print'} // (the app's reader finds the print anywhere in the frame; a browser's built-in reader needs the card to fill the picture)
+      else{const wd=NATIVE?.35:.08,px=(qb[2]-qb[0])*wd,py=(qb[3]-qb[1])*wd;a=[qb[0]-px,qb[1]-py,qb[2]+px,qb[3]+py];why+=' · outline widened'}
+      a=[Math.max(0,a[0]),Math.max(0,a[1]),Math.min(src.width,a[2]),Math.min(src.height,a[3])];quad=[{x:a[0],y:a[1]},{x:a[2],y:a[1]},{x:a[2],y:a[3]},{x:a[0],y:a[3]}];loose=true;era=null}
+    const out=document.createElement('canvas');out.width=CW;out.height=CH;warp(cv,src,quad,out);
+    const nq=quad.map(p=>({x:(p.x+x0)/W,y:(p.y+y0)/H}));
+    if(trust&&byColour)stackQ={q:nq,t:Date.now()};else if(stackQ&&near)stackQ.t=Date.now(); // the stack's place is taken from colour-found cards only (a grey card's outline is a little off each time, and that would add up)
+    return {canvas:out,found:true,why,era,nq,frame:src,src,quad:orderQuad(quad),trust,loose,size:`${W}×${H}`,area:`${src.width}×${src.height}`}}
+  finally{S.close()}}
 async function flatWith(file,nq){ // flatten the very same spot of a frame that an earlier frame's card was found at
   const S=await frameSrc(file),W=S.W,H=S.H,xs=nq.map(p=>p.x*W),ys=nq.map(p=>p.y*H);
   const x0=Math.max(S.ox,Math.floor(Math.min(...xs))-4),y0=Math.max(S.oy,Math.floor(Math.min(...ys))-4),x1=Math.min(S.x1,Math.ceil(Math.max(...xs))+4),y1=Math.min(S.y1,Math.ceil(Math.max(...ys))+4);
@@ -1899,9 +1933,9 @@ function pickBoxCard(cands){ // cands in normalized video coords: [{q,ar}]
 async function takeSharp(){ // one full-resolution photo of what the camera sees (the live outline mapped onto it), or null
   const q=lockQ&&lockQ.q,v=$('vid'),tr=stream?.getVideoTracks()[0];if(!q||!tr||!('ImageCapture' in window))return null;
   try{const ic=new ImageCapture(tr);let opts={};try{const pc=await timeout(ic.getPhotoCapabilities(),2500,'The camera');if(pc.imageWidth?.max)opts={imageWidth:pc.imageWidth.max,imageHeight:pc.imageHeight.max}}catch(e){}
-    const ph=await timeout(ic.takePhoto(opts),6000,'The photo'),b=await createImageBitmap(ph),vA=v.videoWidth/v.videoHeight,pA=b.width/b.height,size=`${b.width}×${b.height}`;let hint=q,ok=false;
-    if((vA>=1)===(pA>=1)){ok=true;if(pA<vA-.01){const band=(b.width/vA)/b.height;hint=q.map(p=>({x:p.x,y:(1-band)/2+p.y*band}))}else if(pA>vA+.01){const band=(b.height*vA)/b.width;hint=q.map(p=>({x:(1-band)/2+p.x*band,y:p.y}))}}
-    b.close?.();return ok?{blob:ph,hint,size}:null}
+    const ph=await timeout(ic.takePhoto(opts),6000,'The photo'),b=await createImageBitmap(ph),vA=v.videoWidth/v.videoHeight,pA=b.width/b.height,size=`${b.width}×${b.height}`;let hint=q,ghint=guideQ(),ok=false;
+    if((vA>=1)===(pA>=1)){ok=true;let m=p=>p;if(pA<vA-.01){const band=(b.width/vA)/b.height;m=p=>({x:p.x,y:(1-band)/2+p.y*band})}else if(pA>vA+.01){const band=(b.height*vA)/b.width;m=p=>({x:(1-band)/2+p.x*band,y:p.y})}hint=q.map(m);ghint=ghint&&ghint.map(m)}
+    b.close?.();return ok?{blob:ph,hint,ghint,size}:null}
   catch(e){flog('sharp photo failed: '+(e&&e.message||e));return null}}
 async function fastPhotoRead(alive=()=>true){ // quick reads weren't enough: one full-resolution photo, cropped to just the card
   if(!lockQ||!stream)return null;fastNote='Taking a sharp photo…';
@@ -1909,7 +1943,7 @@ async function fastPhotoRead(alive=()=>true){ // quick reads weren't enough: one
   if(!sh){const f=bgFrames.slice().sort((a,b)=>b.sharp-a.sharp)[0];if(!f)return null;sh={blob:f.blob,hint:f.quad}}
   fastNote='Reading the sharp photo…';
   const [w,dict]=await Promise.all([loadTess(),loadDict().catch(()=>[])]);
-  const P=await prepareFast(sh.blob,sh.hint);if(!alive()||!fastMode)return null;const fp=cardFp(P.canvas),km=knownMatch(fp);
+  const P=await prepareFast(sh.blob,sh.hint,sh.ghint);if(!alive()||!fastMode)return null;const fp=cardFp(P.canvas),km=P.trust===false?null:knownMatch(fp);
   if(km&&km.sure)return {c:{id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},fp,canvas:P.canvas};
   const c=await fastFullRead(P,w,dict,alive);return c?{c,fp,canvas:P.canvas}:null}
 /* Basic Energy cards carry no name and often no number, so they can't be looked up: they are counted by type, with the photo you scanned */
@@ -1971,7 +2005,10 @@ async function fastFullRead(P,w,dict,alive=()=>true){ // browsers: the same care
   return fastResolve(r)}
 async function fastNativeRead(f,w,dict,alive,stage){ // the app: only the phone's own text reader. The video frame first; print too small for a frame comes from ONE sharp photo
   dbg={notes:[],items:[]};const nt={quiet:true,noTess:true},t0=Date.now(),txt=r=>`name ${r.name?r.name.name:'–'} · number ${r.num?r.num.n+'/'+r.num.tot:'–'}`,show=r=>{seen={name:r.name&&r.name.name,num:r.num&&r.num.n+'/'+r.num.tot,n:1}};
-  let r=f.pre||await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},nt),c=null;if(!alive()||!fastMode)return null;
+  let r=f.pre||await readCard(f.P.canvas,w,dict,()=>{},{num:true,name:true},{...nt,loose:f.P.loose,hi:zoomer(f.P)}),c=null;if(!alive()||!fastMode)return null;
+  if(f.P.loose&&r&&r.box&&f.P.nq&&(r.box.x1-r.box.x0<.92||r.box.y1-r.box.y0<.92)){ // the outline was a wide guess, but the print shows where the card is: from here on, "is the same card still on top?" looks at just that spot
+    try{const q=f.P.nq,N=(u,v)=>({x:q[0].x+u*(q[1].x-q[0].x)+v*(q[3].x-q[0].x),y:q[0].y+u*(q[1].y-q[0].y)+v*(q[3].y-q[0].y)}),b=r.box,nq=[N(b.x0,b.y0),N(b.x1,b.y0),N(b.x1,b.y1),N(b.x0,b.y1)],fp=cardFp(await flatWith(f.blob,nq));
+      if(!alive()||!fastMode)return null;readNQ=fastReadNQ=nq;readFp=fastReadFp=fp;f.fp=fp}catch(e){}}
   if(!f.pre)flog(`frame read (${Date.now()-t0} ms): ${txt(r)}`);f.pre=null;show(r);
   {const en=!r.num&&basicEnergy(r.raw);if(en){seen=null;return {c:energyCard(en,f.P.canvas,f.P.frame)}}}
   if(r.name&&r.num){fastNote='Looking it up…';stage('looking it up');c=await fastResolve(r);if(!alive()||!fastMode)return null;if(c)return {c}}
@@ -1980,13 +2017,14 @@ async function fastNativeRead(f,w,dict,alive,stage){ // the app: only the phone'
   if(moved()===true){flog('the next card was dropped while this one was being read — starting over on the new one');return {again:true}}
   fastPhotoTried=true;fastNote='Taking a sharp photo…';stage('taking a sharp photo');const t1=Date.now(),sh=await takeSharp();if(!alive()||!fastMode)return null;
   let fp=null,canvas=null;
-  if(sh){fastNote='Reading the sharp photo…';stage('reading the sharp photo');const P=await prepareFast(sh.blob,sh.hint);if(!alive()||!fastMode)return null;
+  if(sh){fastNote='Reading the sharp photo…';stage('reading the sharp photo');const P=await prepareFast(sh.blob,sh.hint,sh.ghint);if(!alive()||!fastMode)return null;
     await new Promise(z=>setTimeout(z,260));if(!alive()||!fastMode)return null; // let the live view take one more look
-    const pfp=cardFp(P.canvas),mv=moved(),bad=mv===true||(mv===null&&fpDist(pfp,f.fp)>70),km=bad?null:knownMatch(pfp);
+    const sureQ=P.trust!==false&&f.P.trust!==false,pfp=cardFp(P.canvas),mv=moved(),bad=mv===true||(mv===null&&sureQ&&fpDist(pfp,f.fp)>70),km=bad||!sureQ?null:knownMatch(pfp);
     if(bad)flog('the next card was dropped while the sharp photo was taken — photo not used'); // never mix a name from one card with a number from the next
     else if(km&&km.sure){flog('sharp photo: recognized from memory');return {c:{id:km.k.id,name:km.k.name,localId:km.k.localId,setName:km.k.setName,setTotal:km.k.setTotal,img:km.k.img},fp:pfp,canvas:P.canvas}}
-    const r2=bad?{num:null,name:null,raw:''}:await readCard(P.canvas,w,dict,()=>{},{num:true,name:true},nt);if(!alive()||!fastMode)return null;
-    if(!bad)flog(`sharp photo read (${Date.now()-t1} ms · photo ${sh.size}): ${txt(r2)}`);
+    const r2=bad?{num:null,name:null,raw:''}:await readCard(P.canvas,w,dict,()=>{},{num:true,name:true},{...nt,careful:true,loose:P.loose,hi:zoomer(P)});if(!alive()||!fastMode)return null; // the set number gets enlarged close-ups cut from the photo itself
+    if(!bad)flog(`sharp photo read (${Date.now()-t1} ms · photo ${sh.size}${P.trust===false?' · '+P.why:''}): ${txt(r2)}`);
+    if(!bad&&!r2.num&&(r2.name||r.name))flog(`no set number read — close-ups of its corner say: “${(r2.looks||'').replace(/\s+/g,' ').trim().slice(-120)||'nothing'}”`);
     {const en=!r2.num&&!r.num&&(basicEnergy(r2.raw)||basicEnergy(r.raw)||basicEnergy((r2.raw||'')+' '+(r.raw||'')));if(en){seen=null;return bad?{c:energyCard(en,f.P.canvas,f.P.frame)}:{c:energyCard(en,P.canvas,P.frame),fp:pfp,canvas:P.canvas}}}
     if(!r2.num&&!r2.name&&!r.num&&!r.name)flog(`text seen: “${((r2.raw||'')+' '+(r.raw||'')).replace(/\s+/g,' ').trim().slice(0,90)}”`);
     if(r2.num||r2.name){r={...r,num:r2.num||r.num,name:r2.name||r.name};fp=pfp;canvas=P.canvas;show(r)}} // the photo is the sharper look: its reading wins
@@ -2052,7 +2090,16 @@ async function liveLoop(){
       const k=Math.min(1,480/Math.max(cw,ch));sm.width=Math.round(cw*k);sm.height=Math.round(ch*k);sm.getContext('2d').drawImage(v,cx,cy,cw,ch,0,0,sm.width,sm.height);
       let q=null;
       if(fastMode){const toN=p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight});_cv=cv;
-        let bc=null;try{bc=blobCard(cv,sm)}catch(e){}if(bc){q=bc.quad.map(toN)}else{const cs=findCards(cv,sm).map(c=>({q:c.q.map(toN),ar:c.ar,busy:c.busy,band:c.band})),pk=pickBoxCard(cs);q=pk?pk.q:null;if(window._dbgc)console.info('FAST cands',cs.map(c=>c.ar.toFixed(3)+'b'+(c.band!=null?c.band.toFixed(3):'-')+(c.busy!=null?'/'+c.busy.toFixed(3):'')).join(','),'pick',pk&&pk.ar.toFixed(3))}}
+        const G=[gx/v.videoWidth,gy/v.videoHeight,(gx+gw)/v.videoWidth,(gy+gh)/v.videoHeight],gm=[(G[2]-G[0])*.06,(G[3]-G[1])*.06];guideN=G;
+        const inGuide=qq=>{const xs=qq.map(p=>p.x),ys=qq.map(p=>p.y);return Math.min(...xs)>=G[0]-gm[0]&&Math.max(...xs)<=G[2]+gm[0]&&Math.min(...ys)>=G[1]-gm[1]&&Math.max(...ys)<=G[3]+gm[1]}; // the card is lined up inside the yellow frame: anything reaching well past it is the box, the table, the room
+        if(track&&track.A>(G[2]-G[0])*(G[3]-G[1])*1.1){track=null;save('cv.track',null)} // (a remembered size bigger than the frame was never a card)
+        let bc=null;try{bc=blobCard(cv,sm)}catch(e){}liveBlob=!!bc;if(bc){q=bc.quad.map(toN)}
+        else{const spot=qq=>{const t=qq&&topThumb(sm,qq,cx,cy,k,v);if(!t)return 0;let z=0;for(let i=0;i<1056;i++)z+=Math.abs(t[i]);return z/1056}; // how much is going on at a place: a card has print on it, a bare box floor has none
+          const st=stackQ&&Date.now()-stackQ.t<180000?stackQ.q:null;
+          if(st&&spot(st)>16)q=st.map(p=>({...p})); // no colourful patch, yet there is print where the stack's last card lay: a grey card is lying on the stack (the edges of grey on a light wall are too faint to go by)
+          let cs=[],pk=null;if(!q){cs=findCards(cv,sm).map(c=>({q:c.q.map(toN),ar:c.ar,busy:c.busy,band:c.band})).filter(c=>inGuide(c.q));pk=pickBoxCard(cs);q=pk?pk.q:null}
+          if(!q&&spot(guideQ())>20)q=guideQ(); // nothing outlined, but something with print lies in the frame: read the frame as it is
+          if(window._dbgc)console.info('FAST cands',cs.map(c=>c.ar.toFixed(3)+'b'+(c.band!=null?c.band.toFixed(3):'-')+(c.busy!=null?'/'+c.busy.toFixed(3):'')).join(','),'pick',pk&&pk.ar.toFixed(3))}}
       else{let r=null;try{r=detectQuad(cv,sm,480)}catch(e){}if(r&&!portraitQ(r.quad))r=null; // a sideways outline is a piece of a card, never the card: don't lock onto it
         // live preview: plain outline (case check runs on the full-res photo)
         q=r&&r.area>.1?r.quad.map(p=>({x:(cx+p.x/k)/v.videoWidth,y:(cy+p.y/k)/v.videoHeight})):null}
@@ -2093,7 +2140,7 @@ async function liveLoop(){
 function setupZoom(tr){ // camera zoom (if the phone allows it) makes far-away cards bigger and sharper
   const b=$('fzoom'),c=tr.getCapabilities?.()||{};if(!fastMode||!c.zoom||!(c.zoom.max>c.zoom.min)){b.style.display='none';return}
   const steps=[1,1.5,2,3,4].filter(z=>z>=c.zoom.min&&z<=c.zoom.max);if(steps.length<2){b.style.display='none';return}
-  const set=z=>{tr.applyConstraints({advanced:[{zoom:z}]}).catch(()=>{});b.textContent=z+'×';save('cv.zoom',z);track=null;save('cv.track',null)};
+  const set=z=>{tr.applyConstraints({advanced:[{zoom:z}]}).catch(()=>{});b.textContent=z+'×';save('cv.zoom',z);track=null;stackQ=null;save('cv.track',null)};
   b.style.display='';const z0=load('cv.zoom',1);if(steps.includes(z0)&&z0!==1){tr.applyConstraints({advanced:[{zoom:z0}]}).catch(()=>{});b.textContent=z0+'×'}
   b.onclick=()=>{const cur=load('cv.zoom',1),i=steps.indexOf(cur);set(steps[(i+1)%steps.length])}}
 function stopCam(){keepOn('cam',false);fastMode=false;clearTimeout(liveT);liveHist=[];lockQ=null;stableN=0;const o=$('ov');o.getContext('2d').clearRect(0,0,o.width,o.height);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('vid').srcObject=null;$('camv').classList.remove('open')}
@@ -2102,7 +2149,7 @@ async function startCam(fast){
   keepOn('cam',true);
   fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastWhy='';fastNote='';noCardN=0;unsteadyN=0;
   preEpoch++;preBusy=false;bgBusy=false;fastLastAt=0;cardAt=0;shooting=false;$('shoot').disabled=false;waitRef=null;waitQ=null;readThumb=null;readQ=null;waitN=0;waitBoost=0;lastThumb=null;prevR=null;coverN=0;settleN=0;wakeAt=0;wakeGrab=false;fastCovered='';readThumb=null; // a read left over from the last time the camera was open must not block this one
-$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
+$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;stackQ=null;idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
   try{
