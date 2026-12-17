@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.20</small>
+        <small class="ver" id="ver">v0.0.21</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -151,6 +151,7 @@ body:not([data-tab="home"]) .hero{padding-bottom:16px}
   <div class="list" id="list"></div>
   <p class="credit" id="credit"></p>
 </main>
+<button type="button" class="totop" id="toTop" aria-label="Back to the top"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Top</button>
 <nav class="nav" aria-label="Main">
   <button type="button" data-tab="home" id="navHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Home</button>
   <button type="button" data-tab="vault" id="navVault"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="7" y="3" width="12" height="16" rx="2"/><path d="M5 6v13a2 2 0 0 0 2 2h9"/></svg>Card Vault</button>
@@ -205,6 +206,8 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 <div class="modal" id="modal" role="dialog" aria-modal="true"><div class="sheet" id="sheet"></div></div>
 
 <style>
+.totop{position:fixed;right:14px;bottom:calc(94px + env(safe-area-inset-bottom));z-index:5;min-height:40px;padding:0 16px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.28);display:none;align-items:center;gap:6px}
+.totop.show{display:inline-flex}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:20;max-width:90vw;display:none}
 .toast.show{display:block}
 </style>
@@ -253,7 +256,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.20'; // bump on every change
+const VERSION='v0.0.21'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -310,7 +313,7 @@ function renderList(){
     </button>`}).join('');
 }
 
-const RANGES={'1M':30,'3M':90,'1Y':365,'All':1e5};
+const RANGES={'1W':7,'1M':30,'3M':90,'1Y':365,'All':1e5};
 function renderChart(){
   $('ranges').innerHTML=Object.keys(RANGES).map(r=>`<button data-r="${r}" class="${r===range?'on':''}">${r}</button>`).join('');
   const svg=$('chart'),W=svg.clientWidth||600,H=180,P={l:8,r:8,t:14,b:22};
@@ -343,7 +346,9 @@ function renderHome(){
   $('topTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>cval(b)-cval(a)).slice(0,4).map(tileHTML).join(''):none;
   $('recentTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,4).map(tileHTML).join(''):'';
   const n=cards.reduce((s,c)=>s+(c.qty||1),0);$('vsum').textContent=`${n} card${n===1?'':'s'} · ${money(total())}`}
-function setTab(t){document.body.dataset.tab=t;save('cv.tab',t);document.querySelectorAll('.nav [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));window.scrollTo(0,0);if(t==='home')setTimeout(renderChart,0)}
+function setTab(t){document.body.dataset.tab=t;save('cv.tab',t);document.querySelectorAll('.nav [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));window.scrollTo(0,0);topCheck();if(t==='home')setTimeout(renderChart,0)}
+function topCheck(){const b=$('toTop');if(b)b.classList.toggle('show',document.body.dataset.tab==='vault'&&window.scrollY>500)} // Card Vault only, once you are well down the list
+window.addEventListener('scroll',topCheck,{passive:true});
 function camMenu(){
   open(`<h3>Scan cards<button data-x aria-label="Close">×</button></h3>
   <div class="camopts">
@@ -1926,6 +1931,7 @@ $('homeLists').onclick=e=>{const a=e.target.closest('[data-all]');if(a){$('sort'
   const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
 $('refreshBtn').onclick=()=>refresh(false);
 $('filter').oninput=renderList;$('sort').onchange=renderList;
+$('toTop').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
 $('viewBtn').onclick=()=>{save('cv.view',load('cv.view','list')==='big'?'list':'big');renderList();fixPics()};
 $('ranges').onclick=e=>{const b=e.target.closest('[data-r]');if(b){range=b.dataset.r;save('cv.range',range);renderChart()}};
 $('list').onclick=e=>{const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
