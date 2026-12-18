@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.43</small>
+        <small class="ver" id="ver">v0.0.44</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -153,7 +153,7 @@ body:not([data-tab="home"]) .hero{padding-bottom:16px}
   <div class="list" id="list"></div>
   <p class="credit" id="credit"></p>
 </main>
-<div class="selbar" id="selbar"><b id="selN"></b><button type="button" class="link" id="selAll">Select all</button><button type="button" class="ghost" id="selX">Cancel</button><button type="button" class="danger" id="selDel">Delete</button></div>
+<div class="selbar" id="selbar"><div class="selrow"><b id="selN"></b><button type="button" class="link" id="selAll">Select all</button></div><div class="selrow"><button type="button" class="ghost" id="selX">Cancel</button><button type="button" class="danger" id="selDel">Delete</button></div></div>
 <button type="button" class="totop" id="toTop" aria-label="Back to the top"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Top</button>
 <nav class="nav" aria-label="Main">
   <button type="button" data-tab="home" id="navHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Home</button>
@@ -211,11 +211,12 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 <style>
 .totop{position:fixed;right:14px;bottom:calc(94px + env(safe-area-inset-bottom));z-index:5;min-height:40px;padding:0 16px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.28);display:none;align-items:center;gap:6px}
 .totop.show{display:inline-flex}
-.selbar{position:fixed;left:0;right:0;bottom:58px;z-index:7;display:none;align-items:center;gap:8px;padding:10px 12px;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -6px 18px rgba(0,0,0,.14)}.selbar.on{display:flex}
-.selbar b{flex:1 1 auto;min-width:0;font-size:14px;line-height:1.25}.selbar button{min-height:44px;flex:none}.selbar .ghost,.selbar .danger{padding:0 14px;border-radius:12px}.selbar .danger[disabled]{opacity:.45}
+.selbar{position:fixed;left:0;right:0;bottom:58px;z-index:7;display:none;flex-direction:column;gap:8px;padding:10px 14px 12px;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -6px 18px rgba(0,0,0,.14)}.selbar.on{display:flex}
+.selrow{display:flex;align-items:center;gap:10px}.selbar b{flex:1 1 auto;min-width:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.selbar .link{flex:none;white-space:nowrap}
+.selbar .ghost,.selbar .danger{flex:1 1 0;min-width:0;min-height:46px;padding:0 8px;border-radius:12px;white-space:nowrap;font-weight:700;font-size:15px}.selbar .danger[disabled]{opacity:.45}.selbar .danger[data-sure]{background:var(--down);border-color:var(--down);color:var(--bg)}
 .list [data-u]{-webkit-touch-callout:none}.list [data-u] img{-webkit-user-drag:none}
-.list.sel{padding-bottom:76px}.list.sel [data-u]{position:relative;-webkit-user-select:none;user-select:none}
-.list.sel [data-u]::after{content:"";position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;border:2px solid var(--mute);background:var(--card)}.list.sel .bigc::after{top:46px;right:12px}
+.list.sel{padding-bottom:130px}.list.sel [data-u]{position:relative;-webkit-user-select:none;user-select:none}
+.list.sel [data-u]::after{content:"";position:absolute;top:4px;left:4px;width:22px;height:22px;border-radius:50%;border:2px solid var(--mute);background:var(--card)}.list.sel .bigc::after{top:46px;left:auto;right:12px}
 .list.sel [data-u].on{outline:3px solid var(--red);outline-offset:-3px}
 .list.sel [data-u].on::after{border-color:var(--red);background:var(--red) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:20;max-width:90vw;display:none}
@@ -267,7 +268,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.43'; // bump on every change
+const VERSION='v0.0.44'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -2529,7 +2530,7 @@ $('list').onclick=e=>{const b=e.target.closest('[data-u]');if(!b)return;if(selSk
 $('selX').onclick=selEnd;
 $('selAll').onclick=()=>{const shown=[...$('list').querySelectorAll('[data-u]')].map(b=>b.dataset.u),all=shown.length&&shown.every(u=>selIds.has(u));for(const u of shown)all?selIds.delete(u):selIds.add(u);selDraw()};
 $('selDel').onclick=e=>{const b=e.currentTarget,rows=cards.filter(c=>selIds.has(c.uid));if(!rows.length)return;
-  if(!b.dataset.sure){const q=rows.reduce((t,c)=>t+(c.qty||1),0);b.dataset.sure=1;b.textContent=`Tap again: delete ${rows.length}${q>rows.length?' ('+q+' cards)':''}`;return}
+  if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete';return}
   const now=Date.now();for(const c of rows)goneIds[c.uid]=now;saveGone();cards=cards.filter(c=>!selIds.has(c.uid));selEnd();persist();renderAll();toast(`${rows.length} deleted`)};
 $('modal').addEventListener('click',e=>{
   if(e.target.id==='modal'||e.target.closest('[data-x]'))return close();
