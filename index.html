@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.45</small>
+        <small class="ver" id="ver">v0.0.46</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -268,7 +268,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.45'; // bump on every change
+const VERSION='v0.0.46'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -504,7 +504,7 @@ async function refresh(silent){
       c.updated=Date.now();
     }
     save(K.last,Date.now());persist();renderAll();
-    if(!silent||errs||gerr)toast(errs?errs+' card'+(errs>1?'s':'')+' couldn’t update — try again later':gerr||'Prices updated',errs||gerr?4500:2600);
+    if(!silent)toast(errs?errs+' card'+(errs>1?'s':'')+' couldn’t update — try again later':gerr||'Prices updated',errs||gerr?4500:2600);
   }finally{busy=false;$('refreshBtn').textContent='↻ Prices'}
 }
 
@@ -1391,10 +1391,11 @@ async function vault(k,method,body){
   const r=await fetch(PPT_PROXY+'/vault/'+k,{method,headers:{'X-Vault-Pass':load('cv.vaultPass',''),...(body?{'Content-Type':'application/json'}:{})},body,keepalive:!!body&&body.length<60000});
   if(r.status===401)throw new Error('Wrong passcode');if(r.status===501)throw new Error('Cloud save isn’t set up on the Worker yet (KV binding missing)');
   if(!r.ok)throw new Error('Cloud error '+r.status);return r.json()}
+let mergedN=0;
 function mergeCloud(d){ // the cloud copy was changed by another device after this one last matched it, and this device has changes of its own: its cards are kept AND the cloud's cards this device lacks are taken in
   if(!d||!Array.isArray(d.cards))return 0;if(d.gone){const b=cards.length;cards=cards.filter(c=>!d.gone[c.uid]);for(const u in d.gone)if(!(goneIds[u]>=d.gone[u]))goneIds[u]=d.gone[u];saveGone();if(cards.length!==b){save(K.cards,cards);try{renderAll()}catch(e){}}} // what the other device deleted on purpose goes here too
   const have=new Set(cards.map(c=>c.uid));let n=0;for(const c of d.cards)if(c&&c.uid&&!have.has(c.uid)&&!goneIds[c.uid]){cards.push(c);n++}
-  if(n){save(K.cards,cards);try{renderAll()}catch(e){}toast(`${n} card${n===1?'':'s'} another device added were kept`,4000)}return n}
+  if(n){save(K.cards,cards);try{renderAll()}catch(e){}mergedN+=n}return n} // (said in the cloud line in Settings, not in a pop-up)
 async function cloudPush(k){if(!load('cv.vaultPass',''))return;
   try{if(k==='main'){const d=await vault('main','GET');if(d&&(d.t||0)>load('cv.up.main',0)&&(d.t||0)!==cloudT.main)mergeCloud(d)}
     await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,cloudT[k]);setCloudMsg('Saved to cloud '+new Date().toLocaleString())}
@@ -1414,8 +1415,8 @@ async function cloudSync(force){if(force!=='pull'&&!load('cv.memReset10',false))
       if(d&&(force==='pull'||force==='first'||(d.t||0)>local||(emptyLocal&&d.t&&d.t>load('cv.wiped',0)))){applyCloud(k,d);pulled++} // first link on a device: the cloud copy wins
       else if(!d||local>(d.t||0)||force==='push'){if(k==='main'&&d&&force!=='push'&&(d.t||0)>load('cv.up.main',0))mergeCloud(d);await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,cloudT[k])}}
     catch(e){setCloudMsg('Cloud sync failed: '+(/fetch|network|load failed/i.test(e.message||'')?'no connection — try again':e.message||'offline'));return}}
-  enCloudSync().then(n=>{if(n){toast(`${n} photo${n===1?'':'s'} loaded from your cloud`);try{if($('enstat'))settingsView();else if($('enImp'))photosView()}catch(e){}}}).catch(()=>{});
-  setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud');idxSync().catch(()=>{});keepSoon(3000)}
+  enCloudSync().then(n=>{if(n){try{if($('enstat'))settingsView();else if($('enImp'))photosView()}catch(e){}}}).catch(()=>{});
+  setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString()+(mergedN?` · kept ${mergedN} card${mergedN===1?'':'s'} another device added`:''));mergedN=0;idxSync().catch(()=>{});keepSoon(3000)}
 let syncBusy=false,syncAt=0;
 async function syncNow(){if(syncBusy)return;syncBusy=true;syncAt=Date.now();try{await cloudSync()}catch(e){}finally{syncBusy=false;cloudReady()}}
 setTimeout(cloudReady,12000); // (a sync that never answers must not hold changes back for ever)
@@ -1522,14 +1523,14 @@ async function idxSync1(){ // download sets another device has indexed (small: n
   if(!meta||!meta.sets)return;const need=Object.keys(meta.sets).filter(sid=>!IDX[sid]||(IDX[sid].t||0)<(meta.sets[sid].t||0));if(!need.length)return;
   const prog=idxBuilding={sync:true,done:0,total:need.length};let i=0,got=0;
   try{await Promise.all([0,1,2,3].map(async()=>{while(i<need.length){const sid=need[i++];try{const d=await vault(idxKey(sid),'GET'),rec=d&&idxLoad(d);if(rec){await idb.set(rec.sid,rec);got++}}catch(e){}prog.done++}}));
-    if(got)toast(`Card picture index updated: ${Object.keys(IDX).length} sets, ${idxCount()} cards`)}
+    }
   finally{if(idxBuilding===prog)idxBuilding=null}}
 async function buildIndex(sid){ // locking a set in Fast scan indexes that set if it isn't yet
   await idxReady;if(!sid||IDX[sid]||idxBuilding||idxJob)return;
   const prog=idxBuilding={sid,done:0,total:0};
   try{if(load('cv.vaultPass','')){try{const d=await vault(idxKey(sid),'GET'),rec=d&&idxLoad(d);if(rec){await idb.set(rec.sid,rec);return}}catch(e){}}
-    const n=await buildSet(sid,prog);if(n>0)toast(`Learned ${n} card pictures from ${IDX[sid]?.name||'this set'}`)}
-  catch(e){toast(`Couldn’t index this set (${e.message||e}) — is the Worker on v0.0.5?`,5000)}finally{if(idxBuilding===prog)idxBuilding=null}}
+    const n=await buildSet(sid,prog);if(n>0)flog(`learned ${n} card pictures from ${IDX[sid]?.name||sid}`)}
+  catch(e){flog(`couldn’t index this set (${e.message||e})`)}finally{if(idxBuilding===prog)idxBuilding=null}}
 function idxDist(fp,c){const X=IDX[c.setId||String(c.id).slice(0,String(c.id).lastIndexOf('-'))];if(!X||!fp||!fp.a)return null;const i=X.l.findIndex(l=>sameNum(l,c.localId));if(i<0)return null; // how far this picture is from one card's official picture
   const q=fpPack(fp);let ha=0,hw=0,cd=0;for(let j=0;j<16;j++){ha+=POP[X.A[i*16+j]^q.a[j]];hw+=POP[X.W[i*16+j]^q.w[j]]}for(let j=0;j<48;j++)cd+=Math.abs(X.C[i*48+j]-q.c[j]);return ha+.6*hw+cd/48*.6}
 function fpPack(fp){if(!fp._p)Object.defineProperty(fp,'_p',{value:{a:unhex(fp.a,new Uint8Array(16)),w:unhex(fp.w,new Uint8Array(16)),c:Uint8Array.from(fp.c,v=>Math.max(0,Math.min(255,v|0)))}});return fp._p}
@@ -1608,11 +1609,11 @@ async function idxRun(resume){ // index every set of the ticked series that isn'
       if(!job.stop){job.before+=job.cur;job.cur=0;job.done=0;job.total=0}}}
   finally{idxJob=null;save('cv.idxRun',null);keepOn('idx',false);await idxMetaPush();
     const p=$('idxProg'),msg=job.bad>=3&&!cards?`Stopped: the pictures aren’t loading (${lastErr}). Is the Worker on v0.0.5?`:`${job.stop?'Stopped':'Done'}: added ${cards.toLocaleString()} cards${job.bad?` · ${job.bad} sets failed (run it again to retry)`:''}${load('cv.vaultPass','')?' · saved to cloud':' · turn on cloud save to share it with your phone'}`;
-    idxProgress();if(p)p.textContent=msg;else toast('Card picture index — '+msg,6000)}}
+    idxProgress();if(p)p.textContent=msg}}
 function idxResume(){ // a download that was cut off (app closed, page reloaded) carries on by itself
   const r=load('cv.idxRun',null);if(!r||!r.sel||idxJob)return;
   if(Date.now()-(r.t||0)>14*864e5||!load('cv.seriesList',null)){save('cv.idxRun',null);return}
-  idxReady.then(()=>{if(idxJob||idxBuilding){setTimeout(idxResume,15000);return}toast('Picking the card picture download back up — the percentage is in Settings',5000);idxRun(r.sel)})}
+  idxReady.then(()=>{if(idxJob||idxBuilding){setTimeout(idxResume,15000);return}idxRun(r.sel)})}
 function loadPic(u){return new Promise((res,rej)=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>res(im);im.onerror=()=>rej(new Error('picture'));im.src=proxied(u)})}
 async function learnCollection(btn){ // fingerprint the official picture of every card you own (through your Worker)
   const todo=cards.filter(c=>c.id&&!c.energy&&c.img&&!(known[c.id]?.fps||[]).some(f=>f.src==='img'));let n=0,bad=0;
