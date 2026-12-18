@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.42</small>
+        <small class="ver" id="ver">v0.0.43</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -153,6 +153,7 @@ body:not([data-tab="home"]) .hero{padding-bottom:16px}
   <div class="list" id="list"></div>
   <p class="credit" id="credit"></p>
 </main>
+<div class="selbar" id="selbar"><b id="selN"></b><button type="button" class="link" id="selAll">Select all</button><button type="button" class="ghost" id="selX">Cancel</button><button type="button" class="danger" id="selDel">Delete</button></div>
 <button type="button" class="totop" id="toTop" aria-label="Back to the top"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Top</button>
 <nav class="nav" aria-label="Main">
   <button type="button" data-tab="home" id="navHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Home</button>
@@ -210,6 +211,13 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 <style>
 .totop{position:fixed;right:14px;bottom:calc(94px + env(safe-area-inset-bottom));z-index:5;min-height:40px;padding:0 16px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.28);display:none;align-items:center;gap:6px}
 .totop.show{display:inline-flex}
+.selbar{position:fixed;left:0;right:0;bottom:58px;z-index:7;display:none;align-items:center;gap:8px;padding:10px 12px;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -6px 18px rgba(0,0,0,.14)}.selbar.on{display:flex}
+.selbar b{flex:1 1 auto;min-width:0;font-size:14px;line-height:1.25}.selbar button{min-height:44px;flex:none}.selbar .ghost,.selbar .danger{padding:0 14px;border-radius:12px}.selbar .danger[disabled]{opacity:.45}
+.list [data-u]{-webkit-touch-callout:none}.list [data-u] img{-webkit-user-drag:none}
+.list.sel{padding-bottom:76px}.list.sel [data-u]{position:relative;-webkit-user-select:none;user-select:none}
+.list.sel [data-u]::after{content:"";position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;border:2px solid var(--mute);background:var(--card)}.list.sel .bigc::after{top:46px;right:12px}
+.list.sel [data-u].on{outline:3px solid var(--red);outline-offset:-3px}
+.list.sel [data-u].on::after{border-color:var(--red);background:var(--red) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:20;max-width:90vw;display:none}
 .toast.show{display:block}
 </style>
@@ -259,7 +267,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.42'; // bump on every change
+const VERSION='v0.0.43'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -294,7 +302,16 @@ function renderHead(){
 }
 function ago(ts){const m=Math.round((Date.now()-ts)/60000);if(m<1)return 'just now';if(m<60)return m+'m ago';const h=Math.round(m/60);if(h<24)return h+'h ago';return Math.round(h/24)+'d ago'}
 
-function renderList(){
+/* Card Vault, removing many cards: hold a card for about two seconds → select mode (that card is the first one picked); tap cards to pick or unpick them; the bar above the tabs has Delete (two taps) and Cancel. */
+let selOn=false,selIds=new Set(),selSkip=false;
+function selDraw(){const L=$('list'),bar=$('selbar');L.classList.toggle('sel',selOn);for(const b of L.querySelectorAll('[data-u]'))b.classList.toggle('on',selOn&&selIds.has(b.dataset.u));bar.classList.toggle('on',selOn);if(!selOn)return;
+  bar.style.bottom=((document.querySelector('.nav')||{}).offsetHeight||58)+'px';for(const u of [...selIds])if(!cards.some(c=>c.uid===u))selIds.delete(u);
+  const rows=cards.filter(c=>selIds.has(c.uid)),n=rows.length,q=rows.reduce((t,c)=>t+(c.qty||1),0);$('selN').textContent=n?`${n} selected${q>n?' · '+q+' cards':''}`:'Tap cards to select';
+  const d=$('selDel');d.disabled=!n;d.textContent='Delete';delete d.dataset.sure;const shown=[...L.querySelectorAll('[data-u]')].map(b=>b.dataset.u);$('selAll').textContent=shown.length&&shown.every(u=>selIds.has(u))?'Select none':'Select all'}
+function selStart(u){selOn=true;selIds=new Set(u?[u]:[]);try{navigator.vibrate&&navigator.vibrate(35)}catch(e){}selDraw()}
+function selEnd(){selOn=false;selIds=new Set();selDraw()}
+function renderList(){renderList0();if(selOn)selDraw()}
+function renderList0(){
   const q=$('filter').value.trim().toLowerCase(), s=$('sort').value;
   let a=cards.filter(c=>!q||(c.name+' '+c.set+' '+c.number).toLowerCase().includes(q));
   const chg=c=>(c.prevUnit!=null&&unit(c)!=null)?(unit(c)-c.prevUnit)*(c.qty||1):0;
@@ -349,7 +366,7 @@ function renderHome(){
   $('topTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>cval(b)-cval(a)).slice(0,4).map(tileHTML).join(''):none;
   $('recentTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,4).map(tileHTML).join(''):'';
   const n=cards.reduce((s,c)=>s+(c.qty||1),0);$('vsum').textContent=`${n} card${n===1?'':'s'} · ${money(total())}`}
-function setTab(t){document.body.dataset.tab=t;save('cv.tab',t);document.querySelectorAll('.nav [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));window.scrollTo(0,0);topCheck();if(t==='home')setTimeout(renderChart,0)}
+function setTab(t){if(selOn&&t!=='vault')selEnd();document.body.dataset.tab=t;save('cv.tab',t);document.querySelectorAll('.nav [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));window.scrollTo(0,0);topCheck();if(t==='home')setTimeout(renderChart,0)}
 function topCheck(){const b=$('toTop');if(b)b.classList.toggle('show',document.body.dataset.tab==='vault'&&window.scrollY>500)} // Card Vault only, once you are well down the list
 window.addEventListener('scroll',topCheck,{passive:true});
 function camMenu(){
@@ -1358,6 +1375,7 @@ function backup(){return JSON.stringify({v:1,cards,hist},null,1)}
 /* ---------- Cloud save (your Worker + Cloudflare KV) ---------- */
 let known=load('cv.known',{}); // TCGdex id -> {id,name,localId,setName,setTotal,img,fps:[{a,w,c,src}]}
 const cloudT={main:load('cv.t.main',0),known:load('cv.t.known',0)},pushT={};let cloudMsg=load('cv.cloudMsg','');
+let goneIds=load('cv.gone',{});const saveGone=()=>{const lim=Date.now()-60*864e5;for(const u in goneIds)if(goneIds[u]<lim)delete goneIds[u];save('cv.gone',goneIds)}; // cards deleted on purpose (id → when): travels with the cloud copy
 let cloudOk=false,touchLate={},lastPull={};
 function cloudReady(){ // the first sync of this session has been tried: from here on changes count as this device's own
   if(cloudOk)return;cloudOk=true;const l=touchLate;touchLate={};try{enMigrate()}catch(e){}for(const k in l)if(!lastPull[k])touch(k)}
@@ -1367,13 +1385,14 @@ const vaultOn=()=>!!load('cv.vaultPass','')&&!/passcode/i.test(cloudMsg||'');
 function cloudStatus(){return load('cv.vaultPass','')?(cloudMsg||'Not synced yet'):'Off — your cards are saved on this device only'}
 function setCloudMsg(m){cloudMsg=m;save('cv.cloudMsg',m);const e=$('vstat');if(e)e.textContent=m}
 const slim=c=>{const o={};for(const k in c)if(k[0]!=='_')o[k]=c[k];return o};
-function blobOf(k){return k==='main'?{v:1,t:cloudT.main,cards:cards.map(slim),hist,tray}:{v:1,t:cloudT.known,known}}
+function blobOf(k){return k==='main'?{v:1,t:cloudT.main,cards:cards.map(slim),hist,tray,gone:goneIds}:{v:1,t:cloudT.known,known}}
 async function vault(k,method,body){
   const r=await fetch(PPT_PROXY+'/vault/'+k,{method,headers:{'X-Vault-Pass':load('cv.vaultPass',''),...(body?{'Content-Type':'application/json'}:{})},body,keepalive:!!body&&body.length<60000});
   if(r.status===401)throw new Error('Wrong passcode');if(r.status===501)throw new Error('Cloud save isn’t set up on the Worker yet (KV binding missing)');
   if(!r.ok)throw new Error('Cloud error '+r.status);return r.json()}
 function mergeCloud(d){ // the cloud copy was changed by another device after this one last matched it, and this device has changes of its own: its cards are kept AND the cloud's cards this device lacks are taken in
-  if(!d||!Array.isArray(d.cards))return 0;const have=new Set(cards.map(c=>c.uid));let n=0;for(const c of d.cards)if(c&&c.uid&&!have.has(c.uid)){cards.push(c);n++}
+  if(!d||!Array.isArray(d.cards))return 0;if(d.gone){const b=cards.length;cards=cards.filter(c=>!d.gone[c.uid]);for(const u in d.gone)if(!(goneIds[u]>=d.gone[u]))goneIds[u]=d.gone[u];saveGone();if(cards.length!==b){save(K.cards,cards);try{renderAll()}catch(e){}}} // what the other device deleted on purpose goes here too
+  const have=new Set(cards.map(c=>c.uid));let n=0;for(const c of d.cards)if(c&&c.uid&&!have.has(c.uid)&&!goneIds[c.uid]){cards.push(c);n++}
   if(n){save(K.cards,cards);try{renderAll()}catch(e){}toast(`${n} card${n===1?'':'s'} another device added were kept`,4000)}return n}
 async function cloudPush(k){if(!load('cv.vaultPass',''))return;
   try{if(k==='main'){const d=await vault('main','GET');if(d&&(d.t||0)>load('cv.up.main',0)&&(d.t||0)!==cloudT.main)mergeCloud(d)}
@@ -1381,7 +1400,8 @@ async function cloudPush(k){if(!load('cv.vaultPass',''))return;
   catch(e){setCloudMsg('Cloud save failed: '+(e.message||'offline')+' — will retry')}}
 function applyCloud(k,d){
   lastPull[k]=1;
-  if(k==='main'){{const got=new Set((d.cards||[]).map(c=>c.uid)),gone=cards.filter(c=>!got.has(c.uid));if(gone.length>=3){try{localStorage.setItem('cv.bak',JSON.stringify({t:Date.now(),cards:gone.map(slim)}))}catch(e){}}}
+  if(k==='main'){if(d.gone){for(const u in d.gone)if(!(goneIds[u]>=d.gone[u]))goneIds[u]=d.gone[u];saveGone()}
+    {const got=new Set((d.cards||[]).map(c=>c.uid)),gone=cards.filter(c=>!got.has(c.uid)&&!(d.gone&&d.gone[c.uid]));if(gone.length>=3){try{localStorage.setItem('cv.bak',JSON.stringify({t:Date.now(),cards:gone.map(slim)}))}catch(e){}}}
     cards=d.cards||[];hist=d.hist||{};tray=d.tray||[];markOldSamples();save(K.cards,cards);save(K.hist,hist);save('cv.tray',tray);renderAll()}
   else{known=d.known||{};save('cv.known',known)}
   cloudT[k]=d.t||Date.now();save('cv.t.'+k,cloudT[k]);save('cv.up.'+k,cloudT[k])}
@@ -2499,7 +2519,18 @@ $('filter').oninput=renderList;$('sort').onchange=renderList;
 $('toTop').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
 $('viewBtn').onclick=()=>{save('cv.view',load('cv.view','list')==='big'?'list':'big');renderList();fixPics()};
 $('ranges').onclick=e=>{const b=e.target.closest('[data-r]');if(b){range=b.dataset.r;save('cv.range',range);renderChart()}};
-$('list').onclick=e=>{const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
+$('list').onclick=e=>{const b=e.target.closest('[data-u]');if(!b)return;if(selSkip){selSkip=false;return} // (the tap that ends the long hold)
+  if(selOn){const u=b.dataset.u;selIds.has(u)?selIds.delete(u):selIds.add(u);selDraw();return}
+  const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
+{const L=$('list');let t=null,x0=0,y0=0;const stop=()=>{if(t){clearTimeout(t);t=null}};
+  L.addEventListener('pointerdown',e=>{stop();selSkip=false;if(selOn||e.button>0)return;const b=e.target.closest('[data-u]');if(!b)return;x0=e.clientX;y0=e.clientY;const u=b.dataset.u;t=setTimeout(()=>{t=null;selSkip=true;selStart(u)},1800)});
+  L.addEventListener('pointermove',e=>{if(t&&Math.hypot(e.clientX-x0,e.clientY-y0)>12)stop()});for(const ev of ['pointerup','pointercancel','pointerleave'])L.addEventListener(ev,stop);
+  window.addEventListener('scroll',stop,{passive:true});L.addEventListener('contextmenu',e=>{if(e.target.closest('[data-u]'))e.preventDefault()})} // (no "save image" menu in the middle of a hold)
+$('selX').onclick=selEnd;
+$('selAll').onclick=()=>{const shown=[...$('list').querySelectorAll('[data-u]')].map(b=>b.dataset.u),all=shown.length&&shown.every(u=>selIds.has(u));for(const u of shown)all?selIds.delete(u):selIds.add(u);selDraw()};
+$('selDel').onclick=e=>{const b=e.currentTarget,rows=cards.filter(c=>selIds.has(c.uid));if(!rows.length)return;
+  if(!b.dataset.sure){const q=rows.reduce((t,c)=>t+(c.qty||1),0);b.dataset.sure=1;b.textContent=`Tap again: delete ${rows.length}${q>rows.length?' ('+q+' cards)':''}`;return}
+  const now=Date.now();for(const c of rows)goneIds[c.uid]=now;saveGone();cards=cards.filter(c=>!selIds.has(c.uid));selEnd();persist();renderAll();toast(`${rows.length} deleted`)};
 $('modal').addEventListener('click',e=>{
   if(e.target.id==='modal'||e.target.closest('[data-x]'))return close();
   if(e.target.closest('#snap')){close();return startCam(false)}
@@ -2514,7 +2545,7 @@ $('modal').addEventListener('click',e=>{
   if(r){pickCard(results[+r.dataset.i]);return}
   const sg=e.target.closest('.seg [data-g]');
   if(sg){document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b===sg));$('gwrap').style.display=sg.dataset.g==='1'?'':'none';renderPbox();lookupGraded();return}
-  if(e.target.id==='del'){const i=cards.findIndex(c=>c.uid===draft.uid);if(e.target.dataset.sure){cards.splice(i,1);close();persist();renderAll();toast('Deleted')}else{e.target.dataset.sure=1;e.target.textContent='Tap again to delete'}return}
+  if(e.target.id==='del'){const i=cards.findIndex(c=>c.uid===draft.uid);if(e.target.dataset.sure){if(cards[i]){goneIds[cards[i].uid]=Date.now();saveGone()}cards.splice(i,1);close();persist();renderAll();toast('Deleted')}else{e.target.dataset.sure=1;e.target.textContent='Tap again to delete'}return}
   if(e.target.id==='exp'){if(NATIVE&&NATIVE.saveText){let ok=false;try{ok=NATIVE.saveText('card-vault-backup-'+today()+'.json',backup())}catch(x){}toast(ok?'Backup saved to your Downloads folder':'Could not save — use Copy backup');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backup()],{type:'application/json'}));a.download='card-vault-backup-'+today()+'.json';a.click();return}
   if(e.target.id==='cpy'){copyText(backup()).then(()=>toast('Backup copied')).catch(()=>toast('Copy blocked — use Download'));return}
   if(e.target.id==='pasteGo'){restore($('paste').value);return}
