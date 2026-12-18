@@ -26,6 +26,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -42,14 +43,21 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
- * Card Vault for Android: the Card Vault web page in its own window, plus what a web page can't do by itself:
+ * Card Vault for Android: the Card Vault page in its own window, plus what a web page can't do by itself:
  * Google's on-device text reader (ML Kit), keeping the screen on while scanning, and saving a backup file.
- * The page talks to this app through window.CardVaultNative; in a normal browser that object doesn't exist
- * and the page uses its own built-in reader instead.
+ * The page talks to this app through window.CardVaultNative.
+ *
+ * Where the page comes from: when the app package carries it (assets/site/index.html, with whatever files it
+ * needs next to it), requests for Card Vault's address are answered from those files and nothing is fetched
+ * from the website. A package without them loads the page from the website, as the first version did.
  */
 public class MainActivity extends Activity {
 
@@ -117,6 +125,34 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        /** Card Vault's own address is answered from the app's own files (assets/site) when the package carries them. */
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+            Uri u = r.getUrl();
+            if (!isHome(u)) return null;
+            String path = u.getPath();
+            String rel = path.length() > HOME_PATH.length() + 1 ? path.substring(HOME_PATH.length() + 1) : "";
+            if (rel.isEmpty() || rel.endsWith("/")) rel = rel + "index.html";
+            if (rel.contains("..")) return null;
+            try {
+                InputStream in = getAssets().open("site/" + rel);
+                String type = rel.endsWith(".html") ? "text/html"
+                        : rel.endsWith(".json") ? "application/json"
+                        : rel.endsWith(".js") ? "text/javascript"
+                        : rel.endsWith(".css") ? "text/css"
+                        : rel.endsWith(".jpg") || rel.endsWith(".jpeg") ? "image/jpeg"
+                        : rel.endsWith(".png") ? "image/png"
+                        : rel.endsWith(".webp") ? "image/webp"
+                        : "application/octet-stream";
+                boolean text = type.startsWith("text/") || type.equals("application/json");
+                Map<String, String> head = new HashMap<>();
+                head.put("Cache-Control", "no-store");
+                return new WebResourceResponse(type, text ? "utf-8" : null, 200, "OK", head, in);
+            } catch (IOException notInTheApp) {
+                return null; // not one of the app's files: the request goes out as usual
+            }
+        }
+
         @Override
         public void onPageStarted(WebView v, String url, Bitmap icon) {
             onHome = isHome(Uri.parse(url));
@@ -171,6 +207,14 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** While the camera starts, the video area is plain black (not Android's grey "play" picture). */
+        @Override
+        public Bitmap getDefaultVideoPoster() {
+            Bitmap black = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+            black.eraseColor(0xFF000000);
+            return black;
+        }
+
         @Override
         public void onPermissionRequestCanceled(PermissionRequest request) {
             if (request == pendingCamera) pendingCamera = null;
@@ -217,7 +261,13 @@ public class MainActivity extends Activity {
         if (code != REQ_FILE || pendingFile == null) return;
         ValueCallback<Uri[]> callback = pendingFile;
         pendingFile = null;
-        callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+        Uri[] picked = WebChromeClient.FileChooserParams.parseResult(result, data);
+        if (result == RESULT_OK && data != null && data.getClipData() != null) { // several files picked at once
+            ClipData many = data.getClipData();
+            picked = new Uri[many.getItemCount()];
+            for (int i = 0; i < picked.length; i++) picked[i] = many.getItemAt(i).getUri();
+        }
+        callback.onReceiveValue(picked);
     }
 
     /* ---------- what the page can ask the app to do (window.CardVaultNative) ---------- */

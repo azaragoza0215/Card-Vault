@@ -13,11 +13,11 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId 'io.github.azaragoza0215.cardvault'
+        applicationId 'io.github.azaragoza0215.cardvault.app' // (its own id: installs next to the first Card Vault app instead of replacing it)
         minSdk 26
         targetSdk 34
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer)
-        versionName '1.0.0'
+        versionName '1.1.0'
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'
         }

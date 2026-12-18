@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.33</small>
+        <small class="ver" id="ver">v0.0.34</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -257,7 +257,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.33'; // bump on every change
+const VERSION='v0.0.34'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1323,7 +1323,7 @@ function settingsView(){
   </div>
   <div class="f" style="margin-bottom:18px">
     <b>Energy pictures</b>
-    <p class="note" style="margin:0">Reference pictures of the Energy printings you own. Scanned Energies are matched to exactly one of them; an Energy that matches none gets your own photo until you add its picture. They are kept on this device and in your cloud save — never in the app’s public page. Import once; other devices and reinstalls get them from the cloud.</p>
+    <p class="note" style="margin:0">Reference pictures of the Energy printings you own. Scanned Energies are matched to exactly one of them; an Energy that matches none gets your own photo until you add its picture. The app brings its own set with it (nothing to import) and keeps a copy in your cloud save. A pack file adds more.</p>
     <p class="note" id="enstat" style="margin:0">${esc(enRefLine())}</p>
     <div class="acts2"><label class="btn" style="display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:44px;border-radius:12px;cursor:pointer">Import a picture pack<input type="file" id="enImp" hidden></label>${Object.keys(ENREF).length?'<button type="button" class="danger" id="enClr">Remove</button>':''}</div>
   </div>
@@ -2081,7 +2081,7 @@ async function enCloudPush(){ // your reference pictures → your cloud save. 's
   try{await vault(ENCLOUD,'PUT',JSON.stringify({v:1,t,refs:ENREF}));save('cv.enref.dirty',0);save('cv.enref.up',t);return 'saved'}catch(e){return 'later'}}
 async function enCloudSync(){ // called whenever the app syncs: send what is waiting, else take the cloud copy when it is newer (or this device has none)
   if(!load('cv.vaultPass',''))return 0;await enLoaded;if(load('cv.enref.dirty',0)){await enCloudPush();return 0} // (first what this device itself holds: it must be read before anything is sent or replaced)
-  const d=await vault(ENCLOUD,'GET');if(!d||!d.refs||typeof d.refs!=='object')return 0;const n=Object.keys(ENREF).length,m=Object.keys(d.refs).length;if(n?(d.t||0)<=load('cv.enref.t',0):!m)return 0;
+  const d=await vault(ENCLOUD,'GET');if(!d||!d.refs||typeof d.refs!=='object'){if(Object.keys(ENREF).length)await enCloudPush();return 0} // nothing in the cloud yet: this device's pictures go upconst n=Object.keys(ENREF).length,m=Object.keys(d.refs).length;if(n?(d.t||0)<=load('cv.enref.t',0):!m)return 0;
   const ok={};for(const k in d.refs){const r=d.refs[k];if(enRefOk(r)&&k===enKey(r.type,r.pr))ok[k]={type:r.type,pr:r.pr,name:String(r.name||'').slice(0,80),set:String(r.set||'').slice(0,80),number:String(r.number||'').slice(0,12),img:r.img,big:r.big||r.img}}
   if(!Object.keys(ok).length&&m)return 0;if(!Object.keys(ok).length){for(const t in ENSRC)if(ENSRC[t]==='yours'){delete ENSRC[t];if(ENSYM)delete ENSYM[t]}saveSym()}
   ENREF=ok;await enDB.set('refs',ENREF);save('cv.enref.t',d.t||Date.now());save('cv.enref.up',d.t||Date.now());await enRefReady();return Object.keys(ok).length}
@@ -2479,7 +2479,11 @@ const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
 markOldSamples();
 setTimeout(idxResume,6000);
-enLoaded=enDB.get('refs').then(v=>{if(v&&typeof v==='object'&&Object.keys(v).length){ENREF=v;return enRefReady()}}).catch(()=>{});
+let enPackNew=false; // the app carries a picture pack inside it (energy-pictures.json, next to the page): taken in by itself, once per pack — nothing to import
+enLoaded=enDB.get('refs').then(v=>{if(v&&typeof v==='object'&&Object.keys(v).length){ENREF=v;return enRefReady()}}).catch(()=>{}).then(async()=>{try{
+    const r=await fetch('energy-pictures.json',{cache:'no-store'});if(!r.ok)return;const j=await r.json();if(!j||!j.cardVaultEnergyPack||!Array.isArray(j.cards))return;const sig=String(j.id||'')+':'+j.cards.length;
+    if(load('cv.enref.pack','')===sig&&j.cards.every(c=>c&&ENREF[enKey(c.type,c.pr)]))return;await enImport(j);save('cv.enref.pack',sig);enPackNew=true}catch(e){}});
+enLoaded.then(()=>{if(enPackNew)enCloudPush().catch(()=>{})});
 setTimeout(()=>{if(cards.some(c=>c.energy)||tray.some(t=>t.energy))energyRefs()},4000); // Energies saved with your own photo get their official picture
 $('ver').textContent=VERSION+(NATIVE?' · app'+(NATIVE.version?' '+NATIVE.version():''):'');
 setTab(load('cv.tab','home'));

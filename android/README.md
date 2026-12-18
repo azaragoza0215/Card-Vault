@@ -6,8 +6,9 @@ The Card Vault web page (https://azaragoza0215.github.io/Card-Vault/) in its own
 - the screen stays on while the scanner is open
 - "Download backup" saves into the phone's Downloads folder
 
-The app loads the live web page, so updates to `index.html` show up in the app without a new APK.
-A new APK is only needed when something in this `android/` folder changes.
+The APK this repository builds is the shell: it loads the live web page. A package that carries the page inside it
+(`assets/site/index.html` plus the files it needs) answers Card Vault's address from those files instead and never
+contacts the website; that package is put together and signed outside this repository.
 
 ## How it gets built
 
