@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.31</small>
+        <small class="ver" id="ver">v0.0.32</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -257,7 +257,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.31'; // bump on every change
+const VERSION='v0.0.32'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -368,7 +368,7 @@ const keptKey=u=>u.replace(/^https:\/\/assets\.tcgdex\.net\//,'').replace(/\/low
 const isKept=u=>!!(u&&kept[keptKey(u)]);
 function picSrc(c){return picDown&&Date.now()-picDown<6e5&&isKept(c.img)?proxied(c.img,1):c.img} // TCGdex just failed: go straight to your own copy
 function bigSrc(c){ // the sharp picture for the large view (your own copy while TCGdex is down; the small one is the fallback)
-  if(c.energy||!isDex(c.img))return c.img;if(picDown&&Date.now()-picDown<6e5&&isKept(c.img))return proxied(c.img,1);
+  if(c.energy){const R=ENREF[enKey(c.energy,c.pr)];return R?R.big||R.img:c.imgLarge||c.img}if(!isDex(c.img))return c.img;if(picDown&&Date.now()-picDown<6e5&&isKept(c.img))return proxied(c.img,1);
   return isDex(c.imgLarge)?c.imgLarge:c.img.replace(/\/low\.webp$/,'/high.webp')}
 function keepStats(){const have=cards.filter(c=>isDex(c.img));return {n:have.filter(c=>isKept(c.img)).length,of:have.length}}
 function keepLine(){const k=keepStats();return `Picture backup: ${k.of?Math.round(k.n/k.of*100)+'% · ':''}${k.n} of ${k.of} card picture${k.of===1?'':'s'} kept in your cloud save${keepNote?' — '+keepNote:''}`}
@@ -1321,6 +1321,12 @@ function settingsView(){
     <div class="acts2"><button type="button" class="btn" id="idxBuild" style="flex:1 1 auto">${idxJob?'See the download':Object.keys(IDX).length?'Add more sets to the index':'Build the picture index'}</button>${Object.keys(IDX).length?'<button type="button" class="danger" id="idxClr">Clear</button>':''}</div>
     <div class="acts2"><button type="button" class="ghost" id="memView">See what it learned</button><button type="button" class="ghost" id="learnAll">Learn my collection's pictures</button></div>
   </div>
+  <div class="f" style="margin-bottom:18px">
+    <b>Energy pictures</b>
+    <p class="note" style="margin:0">Reference pictures of the Energy printings you own. Scanned Energies are matched to exactly one of them; an Energy that matches none gets your own photo until you add its picture. They stay on this device.</p>
+    <p class="note" id="enstat" style="margin:0">${esc(enRefLine())}</p>
+    <div class="acts2"><label class="btn" style="display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:44px;border-radius:12px;cursor:pointer">Import a picture pack<input type="file" id="enImp" hidden></label>${Object.keys(ENREF).length?'<button type="button" class="danger" id="enClr">Remove</button>':''}</div>
+  </div>
   <div class="f">
     <b>Backup &amp; move devices</b>
     <p class="note" style="margin:0">Your collection lives in this browser. Export to back it up or move it to your phone.</p>
@@ -1613,7 +1619,9 @@ async function eraseAll(){const n=cards.length,name='card-vault-before-erase-'+t
   try{for(const k of ['main','known']){await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,t)}
     setCloudMsg('Erased here and in your cloud save '+new Date().toLocaleString());return {n,cloud:'ok'}}
   catch(e){setCloudMsg('Erased on this device. The cloud copy is erased the next time this device syncs.');for(const k of ['main','known'])pushT[k]=setTimeout(()=>cloudPush(k),20000);return {n,cloud:'later'}}}
-function restore(txt){try{const j=JSON.parse(txt);if(!Array.isArray(j.cards))throw 0;cards=j.cards;hist=j.hist||{};persist();close();renderAll();toast('Imported '+cards.length+' cards')}catch(e){toast('That file isn’t a Card Vault backup')}}
+function enPack(txt){let j;try{j=JSON.parse(txt)}catch(e){toast('That file isn’t an Energy picture pack');return}if(!j||!j.cardVaultEnergyPack){toast('That file isn’t an Energy picture pack');return}
+  toast('Adding the pictures…');enImport(j).then(n=>{toast(`${n} Energy picture${n===1?'':'s'} added`);try{if($('enstat'))settingsView()}catch(e){}}).catch(e=>toast('Couldn’t add them: '+(e&&e.message||e)))}
+function restore(txt){try{const j=JSON.parse(txt);if(j&&j.cardVaultEnergyPack)return enPack(txt);if(!Array.isArray(j.cards))throw 0;cards=j.cards;hist=j.hist||{};persist();close();renderAll();toast('Imported '+cards.length+' cards')}catch(e){toast('That file isn’t a Card Vault backup')}}
 
 /* ---------- Live camera ---------- */
 let stream=null,liveT=0,liveHist=[],lockQ=null,stableN=0,shooting=false,bgFrames=[],bgLast=0,bgBusy=false;
@@ -2006,12 +2014,14 @@ function energyType(L){ // colour → type. sure=false near a border between two
    3. the PICTURE — the official picture of exactly that card number when the database has one (looked up by number, never by name: a search by name also returns the rare gold prints);
       otherwise your own photo of that printing.
    Rare Energies (gold / secret rare, numbered like 258/198 inside a normal set) are not counted here: their number is read like any card's and they are added as that card, with its set and price. */
-const ENSETS={sve:{name:'Scarlet & Violet Energy',n:24},mee:{name:'Mega Evolution Energy',n:16}},pad3=n=>String(n).padStart(3,'0');
-function enPrint(type,pr){ // a printing of a basic Energy → its name, the set it is from, its number, and its id in the card database (if it has one)
-  const T=ENERGY[type]||'?',m=/^(sve|mee)-(\d{3})$/.exec(pr||''),y=/^(swsh|sm|old)-(\d{4})$/.exec(pr||'');
+const ENSETS={sve:{name:'SVE: Scarlet & Violet Energies',n:24},mee:{name:'MEE: Mega Evolution Energies',n:16}},pad3=n=>String(n).padStart(3,'0');
+function enPrint(type,pr){ // a printing of a basic Energy → its name, the set it is from (named the way TCGplayer lists it), its number, and its id in the card database (if it has one)
+  const T=ENERGY[type]||'?',R=ENREF[type+':'+(pr||'')],m=/^(sve|mee)-(\d{3})$/.exec(pr||''),y=/^(swsh|sm|old)-(\d{4})$/.exec(pr||'');
+  if(R)return {name:R.name||T+' Energy',set:R.set||'Basic Energy',number:R.number||'',dexId:m?pr:null,ref:R}; // one of your own reference pictures: labelled as its picture pack says
   if(m)return {name:(m[1]==='mee'&&+m[2]<=8?'':'Basic ')+T+' Energy',set:ENSETS[m[1]].name,number:m[2],dexId:pr};
-  if(y)return {name:T+' Energy',set:(y[1]==='swsh'?'Sword & Shield Energy':y[1]==='sm'?'Sun & Moon Energy':'Basic Energy')+' · '+y[2]+' print, unnumbered',number:''};
-  if(pr==='yb')return {name:T+' Energy',set:'Yellow-border Energy · unnumbered (year not read)',number:''};
+  if(y)return {name:`${T} Energy (${y[2]} Unnumbered)`,set:y[1]==='swsh'?(y[2]==='2022'?'SWSH09: Brilliant Stars':'Sword & Shield series'):y[1]==='sm'?'Sun & Moon series':'Older series',number:''};
+  if(pr==='yb')return {name:T+' Energy (Unnumbered)',set:'Yellow border · year not read',number:''};
+  if(pr==='sv')return {name:'Basic '+T+' Energy',set:'Scarlet & Violet series · number not read',number:''};
   return {name:'Basic '+T+' Energy',set:'Basic Energy',number:''}}
 function enHave(type,test){const s=new Set();for(const x of [...tray,...cards])if(x.energy&&(!type||x.energy===type)&&x.pr&&test(x.pr))s.add(x.pr);return s.size===1?[...s][0]:null} // the one printing of this type you already have that fits, if there is exactly one
 function enBorder(card){ // what the flattened picture itself shows of the printing → {name: the white name bar under the top bar (Scarlet & Violet on), yel: a yellow frame (Sword & Shield and older), old: coloured artwork right under the top bar (where Scarlet & Violet has the name) together with some yellow at an edge}
@@ -2033,11 +2043,43 @@ function enBorder(card){ // what the flattened picture itself shows of the print
       let above=0;for(let y=i-1;y>=0&&rows[y]>=1;y--)above++;const len=(j-i)/H,ok=j<N&&j<=.18*H&&len<=.13&&((len>=.03&&above>=.025*H)||(len>=.07&&i<=.03*H)); // (a band that runs out of the top fifth is artwork glow, not a bar)
       if(ok&&!name){name=true;bar=`${(i/H*100).toFixed(1)}–${(j/H*100).toFixed(1)}% with ${(above/H*100).toFixed(1)}% light above`}i=j+1}
     return {name,yel,dbg:`name bar ${name?bar:'none'} · yellow rows top ${tY} bottom ${bY}, columns left ${lY} right ${rY}`}}catch(e){return null}}
+/* Your reference pictures of Energy printings. They come in from a picture-pack file you import (Settings → Energy pictures) and stay on this device, in its own little database — they are not part of the app's page.
+   A scanned Energy is matched to exactly one of them: its type by the symbol, its design by how the whole card looks next to each picture of that type. An Energy that matches none is a new printing: it gets your own photo until you add its picture. */
+let ENREF={},ENREFV={};const enKey=(type,pr)=>type+':'+(pr||''),symStrong=t=>ENSRC[t]==='official'||ENSRC[t]==='yours';
+const enDB={p:null,open(){return this.p||(this.p=new Promise((res,rej)=>{const r=indexedDB.open('cardvault-energy',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
+  async get(k){const db=await this.open();return new Promise((res,rej)=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})},
+  async set(k,v){const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})}};
+const EVW=32,EVH=45,EVBG=(()=>{const m=[];for(let j=0;j<EVH;j++)for(let i=0;i<EVW;i++)if((i-15.5)*(i-15.5)+(j-22.5)*(j-22.5)>144)m.push(j*EVW+i);return m})(); // everything but the big symbol in the middle: that is where two designs of one type differ (the symbol itself is the same on both)
+function enVecs(g,src,x0,y0,sw,sh){ // a piece of a card, small and grey → {a: all of it, b: only what lies around the symbol}, each with brightness and contrast taken out
+  g.drawImage(src,x0,y0,sw,sh,0,0,EVW,EVH);const d=g.getImageData(0,0,EVW,EVH).data,n=EVW*EVH,a=new Float32Array(n),b=new Float32Array(n);let m=0;for(let i=0;i<n;i++){a[i]=d[i*4]*.299+d[i*4+1]*.587+d[i*4+2]*.114;m+=a[i]}m/=n;
+  let mb=0;for(const i of EVBG)mb+=a[i];mb/=EVBG.length;let qb=0;for(const i of EVBG){b[i]=a[i]-mb;qb+=b[i]*b[i]}qb=Math.sqrt(qb/EVBG.length)||1;for(const i of EVBG)b[i]/=qb;
+  let q=0;for(let i=0;i<n;i++){a[i]-=m;q+=a[i]*a[i]}q=Math.sqrt(q/n)||1;for(let i=0;i<n;i++)a[i]/=q;return {a,b}}
+function enVec(src){const c=document.createElement('canvas');c.width=EVW;c.height=EVH;const g=c.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';return enVecs(g,src,.07*src.width,.07*src.height,.86*src.width,.86*src.height)} // how a whole card looks, as numbers: its middle 86%
+function enLooks(card){ // this card next to every one of your pictures → {key: {a: how alike all over, b: how alike around the symbol}} (1 = the same picture). The outline may sit a few percent off, so the card is also tried shifted and a little larger or smaller; the best fit counts
+  const keys=Object.keys(ENREFV),out={};if(!keys.length)return out;for(const k of keys)out[k]={a:-1,b:-1};
+  const W=card.width,H=card.height,c=document.createElement('canvas');c.width=EVW;c.height=EVH;const g=c.getContext('2d',{willReadFrequently:true}),n=EVW*EVH;g.imageSmoothingQuality='high';
+  for(const m of [.07,.04,.1])for(const dx of [0,-.025,.025,-.05,.05])for(const dy of [0,-.025,.025,-.05,.05]){if(m!==.07&&(Math.abs(dx)>.03||Math.abs(dy)>.03))continue;
+    const x0=(m+dx)*W,y0=(m+dy)*H,sw=(1-2*m)*W,sh=(1-2*m)*H;if(x0<0||y0<0||x0+sw>W||y0+sh>H)continue;const v=enVecs(g,card,x0,y0,sw,sh);
+    for(const k of keys){const r=ENREFV[k];let sa=0;for(let i=0;i<n;i++)sa+=v.a[i]*r.a[i];sa/=n;let sb=0;for(const i of EVBG)sb+=v.b[i]*r.b[i];sb/=EVBG.length;if(sa+sb>out[k].a+out[k].b)out[k]={a:sa,b:sb}}}
+  return out}
+const picOf=u=>new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('that picture could not be opened'));i.src=u});
+async function enRefReady(){ // after loading or importing: how each picture looks, and the symbol in the middle of each (two designs → two views of every symbol)
+  const V={},sy={};for(const k in ENREF){const r=ENREF[k];try{const im=await picOf(r.big||r.img),c=document.createElement('canvas');c.width=600;c.height=838;c.getContext('2d').drawImage(im,0,0,600,838);
+      V[k]=enVec(c);const w=symCentre(c,/^(sve|mee)-/.test(r.pr)?.525:.5);if(w)(sy[r.type]=sy[r.type]||[]).push(w)}catch(e){}}
+  ENREFV=V;for(const t in sy){const a=new Float32Array(sy[t].length*ESN*ESN);sy[t].forEach((w,i)=>a.set(w,i*ESN*ESN));ENSYM=ENSYM||{};ENSYM[t]=a;ENSRC[t]='yours'}
+  if(Object.keys(sy).length)saveSym();enMigrate();try{renderAll()}catch(e){}}
+async function enImport(j){ // a picture pack: {cardVaultEnergyPack:1,cards:[{type,pr,name,set,number,img}]} → your reference pictures
+  const list=(j&&j.cards||[]).filter(c=>c&&ENERGY[c.type]&&c.type!=='unknown'&&/^[a-z0-9\-]{1,20}$/.test(c.pr||'')&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.img||''));if(!list.length)throw new Error('no Energy pictures in that file');
+  let n=0;for(const c of list){const im=await picOf(c.img),th=document.createElement('canvas');th.width=260;th.height=Math.round(260*im.height/im.width);th.getContext('2d').drawImage(im,0,0,th.width,th.height);
+    ENREF[enKey(c.type,c.pr)]={type:c.type,pr:c.pr,name:String(c.name||'').slice(0,80),set:String(c.set||'').slice(0,80),number:String(c.number||'').slice(0,12),img:th.toDataURL('image/jpeg',.84),big:c.img};n++}
+  await enDB.set('refs',ENREF);await enRefReady();return n}
+async function enRefClear(){ENREF={};ENREFV={};await enDB.set('refs',{});for(const t in ENSRC)if(ENSRC[t]==='yours'){delete ENSRC[t];if(ENSYM)delete ENSYM[t]}saveSym()}
+const enRefLine=()=>{const n=Object.keys(ENREF).length;if(!n)return 'None yet. Until a printing has a picture here, it shows your own scan photo.';const by={};for(const r of Object.values(ENREF))by[r.set||'?']=(by[r.set||'?']||0)+1;return `${n} picture${n===1?'':'s'} on this device: ${Object.entries(by).map(([k,v])=>k+' ×'+v).join(' · ')}`};
 const ESN=32,symCv=document.createElement('canvas');let ENPIC=(z=>z&&z.v===2?z.p:null)(load('cv.enpic',null)),ENSYM=null,ENSRC={},ENOWN=load('cv.enown',{})||{},enBusy=null,enTried=0,enMoreT=0,enWhy='';
 const sym2s=a=>{let z='';for(let i=0;i<a.length;i++)z+=String.fromCharCode(Math.max(-127,Math.min(127,Math.round(a[i]*40)))&255);return btoa(z)},s2sym=z=>{const b=atob(z),o=new Float32Array(b.length);for(let i=0;i<b.length;i++)o[i]=((b.charCodeAt(i)<<24)>>24)/40;return o};
-try{const z=load('cv.ensym',null);if(z&&z.v===2&&z.s){ENSYM={};ENSRC=z.src||{};for(const k in z.s){const a=s2sym(z.s[k]);if(a.length===ESN*ESN)ENSYM[k]=a}}}catch(e){ENSYM=null}
+try{const z=load('cv.ensym',null);if(z&&z.v===2&&z.s){ENSYM={};ENSRC=z.src||{};for(const k in z.s){const a=s2sym(z.s[k]);if(a.length&&a.length%(ESN*ESN)===0)ENSYM[k]=a}}}catch(e){ENSYM=null}
 function saveSym(){if(!ENSYM)return;const z={};for(const k in ENSYM)z[k]=sym2s(ENSYM[k]);save('cv.ensym',{v:2,s:z,src:ENSRC})}
-function symCentre(card){try{const W=card.width,H=card.height,G=greyOf(card,.2*W,.52*H-.3*W,.6*W,.6*W,84,84);return symWin(G,84,84,42,42,.30*84/.6)}catch(e){return null}} // the symbol in the middle of a flattened card, cut the same way as from an official picture
+function symCentre(card,cy){try{const W=card.width,H=card.height,G=greyOf(card,.2*W,(cy||.52)*H-.3*W,.6*W,.6*W,84,84);return symWin(G,84,84,42,42,.30*84/.6)}catch(e){return null}} // the symbol in the middle of a flattened card, cut the same way as from an official picture
 function greyOf(src,x,y,w,h,ow,oh){symCv.width=ow;symCv.height=oh;const g=symCv.getContext('2d',{willReadFrequently:true});g.imageSmoothingQuality='high';g.drawImage(src,x,y,w,h,0,0,ow,oh);
   const d=g.getImageData(0,0,ow,oh).data,o=new Float32Array(ow*oh);for(let i=0;i<o.length;i++)o[i]=d[i*4]*.299+d[i*4+1]*.587+d[i*4+2]*.114;return o}
 function symWin(G,GW,GH,cx,cy,side){ // a square window of a grey picture → ESN×ESN, brightness and contrast taken out (only the shape is left)
@@ -2047,8 +2089,8 @@ function symWin(G,GW,GH,cx,cy,side){ // a square window of a grey picture → ES
   m/=o.length;let q=0;for(let i=0;i<o.length;i++){o[i]-=m;q+=o[i]*o[i]}q=Math.sqrt(q/o.length);if(q<6)return null; // flat: no symbol here
   for(let i=0;i<o.length;i++)o[i]/=q;return o}
 function symSearch(G,GW,GH,xs,ys,sides){const T=Object.keys(ENSYM),best={};for(const t of T)best[t]=-1; // every window in reach against every official symbol: how alike are the shapes (1 = identical)
-  for(const sd of sides)for(const cy of ys)for(const cx of xs){const w=symWin(G,GW,GH,cx,cy,sd);if(!w)continue;for(const t of T){const r=ENSYM[t];let d=0;for(let i=0;i<w.length;i++)d+=w[i]*r[i];d/=w.length;if(d>best[t])best[t]=d}}
-  const o=T.map(t=>({type:t,score:best[t]})).sort((a,b)=>b.score-a.score);return o[0]&&o[0].score>0?{type:o[0].type,score:o[0].score,next:o[1]?Math.max(0,o[1].score):0,nextType:o[1]?o[1].type:''}:null}
+  for(const sd of sides)for(const cy of ys)for(const cx of xs){const w=symWin(G,GW,GH,cx,cy,sd);if(!w)continue;for(const t of T){const r=ENSYM[t];for(let o=0;o+w.length<=r.length;o+=w.length){let d=0;for(let i=0;i<w.length;i++)d+=w[i]*r[o+i];d/=w.length;if(d>best[t])best[t]=d}}}
+  const o=T.map(t=>({type:t,score:best[t]})).sort((a,b)=>b.score-a.score);return o[0]&&o[0].score>0?{type:o[0].type,score:o[0].score,next:o[1]?Math.max(0,o[1].score):0,nextType:o[1]?o[1].type:'',all:best}:null}
 const stepsOf=(a,b,st)=>{const o=[];for(let v=a;v<=b+1e-9;v+=st)o.push(v);return o};
 function energySymbol(card,loose){ // the big symbol in the middle of the card → {type, score, next, nextType} (score 1 = the same shape as that official symbol), or null
   if(!ENSYM||!Object.keys(ENSYM).length)return null;const W=card.width,H=card.height;
@@ -2056,12 +2098,13 @@ function energySymbol(card,loose){ // the big symbol in the middle of the card �
       return symSearch(G,GW,GH,stepsOf(.2*u,.8*u,.03*u),stepsOf(.2*GH,.8*GH,.03*u),[.13,.16,.2,.24,.28,.32,.36].map(v=>v*u))}
     const GW=84,G=greyOf(card,.2*W,.515*H-.3*W,.6*W,.6*W,GW,GW),u=GW/.6; // u: pixels per card width
     return symSearch(G,GW,GW,stepsOf(GW/2-.08*u,GW/2+.08*u,.02*u),stepsOf(GW/2-.08*u,GW/2+.08*u,.02*u),[.2,.23,.26,.3,.34,.38,.42].map(v=>v*u))}catch(e){return null}}
-function enMigrate(){ // Energies already in the tray or the vault: the official picture of their printing, when there is one
-  let a=false,b=false;const fix=(x,vault)=>{if(!x.energy)return false;const pic=/^(sve|mee)-\d{3}$/.test(x.pr||'')&&ENPIC&&ENPIC[x.pr];
-    if(pic){if(x.img===pic.img)return false;x.img=pic.img;if(vault)x.imgLarge=pic.big;return true}
-    if(!x.pr&&/^https?:/.test(x.img||'')){ // counted before printings were told apart; v0.0.29 gave these a picture found by name, which is a rare gold print. Now: the plain Scarlet & Violet picture, or none
-      const i=SVE_ORDER.indexOf(x.energy),pl=i>=0&&ENPIC&&ENPIC['sve-'+pad3(i+1)],want=pl?pl.img:'';if(x.img===want)return false;x.img=want;if(vault)x.imgLarge=pl?pl.big:'';return true}
-    return false};
+function enMigrate(){ // Energies already in the tray or the vault: the label and the picture of their printing (your reference picture first, then the card database's, else what they have)
+  let a=false,b=false;const fix=(x,vault)=>{if(!x.energy)return false;let ch=false;
+    if(x.pr){const P=enPrint(x.energy,x.pr);if(x.name!==P.name||(x.set||'')!==P.set||(x.number||'')!==P.number){x.name=P.name;x.set=P.set;x.number=P.number;ch=true}
+      const pic=P.ref?{img:P.ref.img,big:''}:/^(sve|mee)-\d{3}$/.test(x.pr)&&ENPIC&&ENPIC[x.pr]||null;if(pic&&x.img!==pic.img){x.img=pic.img;if(vault)x.imgLarge=pic.big||pic.img;ch=true}}
+    else if(/^https?:/.test(x.img||'')){ // counted before printings were told apart; v0.0.29 gave these a picture found by name, which is a rare gold print. Now: the plain Scarlet & Violet picture, or none
+      const i=SVE_ORDER.indexOf(x.energy),k=i>=0?'sve-'+pad3(i+1):'',R=ENREF[enKey(x.energy,k)],pl=R?{img:R.img,big:R.img}:i>=0&&ENPIC&&ENPIC[k],want=pl?pl.img:'';if(x.img!==want){x.img=want;if(vault)x.imgLarge=pl?pl.big:'';ch=true}}
+    return ch};
   for(const x of tray)if(fix(x,false))a=true;for(const x of cards)if(fix(x,true))b=true;
   if(a)save('cv.tray',tray);if(b){save(K.cards,cards);try{touch('main');renderAll()}catch(e){}}}
 async function enPicOf(id,type){ // one Energy card of the database, by its number → its picture, or {no: why not}
@@ -2073,14 +2116,15 @@ function enMore(){clearTimeout(enMoreT);enMoreT=setTimeout(async()=>{ // other n
     for(const id of want){try{const pic=await enPicOf(id,null);if(pic&&!pic.no){ENPIC=ENPIC||{};ENPIC[id]=pic;n++}}catch(e){}}
     if(n){save('cv.enpic',{v:2,t:Date.now(),p:ENPIC});enMigrate();try{if($('sheet').classList.contains('open')&&tray.length)trayView()}catch(e){}}},1500)}
 function energyRefs(force){ // the official pictures of the plain Scarlet & Violet Energies, SVE 001–008 (by card number), and the symbol in the middle of each — fetched once, kept on this device for a month
-  if(enBusy)return enBusy;const have=load('cv.enpic',null),all=()=>SVE_ORDER.every((t,i)=>ENPIC&&ENPIC['sve-'+pad3(i+1)]&&ENSYM&&ENSYM[t]&&ENSRC[t]==='official');
+  if(enBusy)return enBusy;if(!force&&SVE_ORDER.every((t,i)=>ENREF[enKey(t,'sve-'+pad3(i+1))])){enWhy='not needed — your own pictures of SVE 001–008 are on this device';enMigrate();enMore();return Promise.resolve()}
+  const have=load('cv.enpic',null),all=()=>SVE_ORDER.every((t,i)=>ENPIC&&ENPIC['sve-'+pad3(i+1)]&&ENSYM&&ENSYM[t]&&symStrong(t));
   if(!force&&((have&&have.v===2&&Date.now()-have.t<30*864e5&&all())||Date.now()-enTried<6e5)){enMigrate();enMore();if(!enWhy)enWhy=`${SVE_ORDER.filter((t,i)=>ENPIC&&ENPIC['sve-'+pad3(i+1)]).length} of 8 official pictures on this device (looked up earlier)`;return Promise.resolve()}enTried=Date.now(); // (not all eight found a moment ago: no need to ask again every time the camera opens)
   enBusy=(async()=>{const p={...(ENPIC||{})},got=[],sy=[],no={};
     for(let i=0;i<8;i++){const type=SVE_ORDER[i],id='sve-'+pad3(i+1);try{
       const pic=await enPicOf(id,type);if(pic.no){(no[pic.no]=no[pic.no]||[]).push(id);continue}p[id]=pic;got.push(id);
       let im=null;try{im=await timeout(loadPic(pic.big),9000,'picture')}catch(e){try{im=await timeout(loadPic(pic.img),9000,'picture')}catch(e2){(no['picture listed but it didn’t load']=no['picture listed but it didn’t load']||[]).push(id);continue}}
       const c=document.createElement('canvas');c.width=600;c.height=838;c.getContext('2d').drawImage(im,0,0,600,838);
-      const r=symCentre(c);if(r){ENSYM=ENSYM||{};ENSYM[type]=r;ENSRC[type]='official';sy.push(ENERGY[type])}}catch(e){(no['error: '+(e&&e.message||e)]=no['error: '+(e&&e.message||e)]||[]).push(id)}}
+      const r=symCentre(c);if(r&&ENSRC[type]!=='yours'){ENSYM=ENSYM||{};ENSYM[type]=r;ENSRC[type]='official';sy.push(ENERGY[type])}}catch(e){(no['error: '+(e&&e.message||e)]=no['error: '+(e&&e.message||e)]||[]).push(id)}}
     ENPIC=p;save('cv.enpic',{v:2,t:Date.now(),p});saveSym();enMigrate();enMore();
     enWhy=`the card database lists a picture for ${got.length} of the 8 plain Energies (SVE 001–008)${Object.keys(no).length?' · '+Object.entries(no).map(([k,v])=>`${v.length===8?'all eight':v.join(' ')}: ${k}`).join(' · '):''} · symbols from them: ${sy.join(', ')||'none'}`;
 })().catch(e=>{enWhy='lookup stopped: '+(e&&e.message||e)}).then(()=>{enBusy=null});
@@ -2088,18 +2132,30 @@ function energyRefs(force){ // the official pictures of the plain Scarlet & Viol
 function energyCard(en,card,frame,loose,era,byPrint){const L=energyLook(card,frame),byC=energyType(L),S=energySymbol(card,loose),nref=ENSYM?Object.keys(ENSYM).length:0;
   const dk=!!S&&S.type==='darkness',ok=!!S&&S.score>=(dk?.8:.7)+(nref>=8?0:.05)&&S.score-S.next>=(dk?.2:.12); // the symbol is the type when it is a clear match, ahead of the next one. Darkness has to match better than the others: a hand, a glare or anything dark and round over the middle looks a little like it
   const eb=loose?null:enBorder(card),border=eb&&eb.name?'g':era==='y'||(eb&&(eb.yel||eb.old))?(era==='g'?null:'y'):era==='g'?'g':null,fam=en.set||(en.n?'sve':en.basic?'sve':border==='g'?'sve':null),inSet=!!fam&&en.n>=1&&en.n<=ENSETS[fam].n; // grey border / the word "Basic" / a set mark: a numbered Energy set
-  const byN=inSet?SVE_ORDER[(en.n-1)%8]:null,bySym=ok?S.type:null,type=bySym||(byN&&(en.n<=8||!byC.sure)?byN:byC.sure?byC.type:byN||byC.type); // then the printed number, then the colour
+  const LOOK=loose?{}:enLooks(card),lookOf=t=>{let l=-1;for(const k in LOOK)if(k.startsWith(t+':')&&LOOK[k].a>l)l=LOOK[k].a;return l}; // this card next to each of your reference pictures
+  const both=Object.keys(LOOK).length&&S&&S.all?SVE_ORDER.map(t=>({t,l:lookOf(t),v:Math.max(0,S.all[t]||0)+Math.max(0,lookOf(t))})).filter(x=>x.l>-1).sort((a,b)=>b.v-a.v):[],byBoth=both[0]&&both[0].v>=1.2&&(!both[1]||both[0].v-both[1].v>=.08)?both[0].t:null; // symbol + look agree on one type, clear of the next
+  const byN=inSet?SVE_ORDER[(en.n-1)%8]:null,bySym=ok?S.type:null,type=byBoth||bySym||(byN&&(en.n<=8||!byC.sure)?byN:byC.sure?byC.type:byN||byC.type); // then the symbol alone, the printed number, the colour
   let pr='',how='';const idx=SVE_ORDER.indexOf(type);
-  if(fam){if(idx>=0){if(inSet){pr=fam+'-'+pad3(Math.floor((en.n-1)/8)*8+idx+1);how=`printed ${fam.toUpperCase()} ${pad3(en.n)}`}
+  const famOf=q=>/^(sve|mee)-/.test(q)?'sv':'y',RR=Object.values(ENREF).filter(x=>x.type===type&&LOOK[enKey(type,x.pr)]).map(x=>({x,s:LOOK[enKey(type,x.pr)].a})).sort((a,b)=>b.s-a.s),inFam=f=>RR.filter(o=>famOf(o.x.pr)===f); // your pictures of this type, most alike first
+  const refTxt=o=>`${o.x.set}${o.x.number?' #'+o.x.number:''} ${o.s.toFixed(2)}`,lkTxt=RR.map(refTxt).join(' · ');
+  // which design: what the border and the print say, and which of your pictures of this type it looks more like — the two together
+  const sv=inFam('sv')[0],yl=inFam('y')[0],gap=sv&&yl?sv.s-yl.s:0,vote=(fam?3:border==='y'?-1.5:0)+(!fam&&!en.basic&&en.year&&en.year<2023?-2:0)+Math.sign(gap)*Math.min(2,Math.abs(gap)*15),side=RR.length?(vote>=.4?'sv':vote<=-.4?'y':sv&&!yl?'sv':yl&&!sv?'y':null):null;
+  if(idx>=0&&inSet){pr=fam+'-'+pad3(Math.floor((en.n-1)/8)*8+idx+1);how=`printed ${fam.toUpperCase()} ${pad3(en.n)}${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
+  else if(!en.basic&&!fam&&en.year&&en.year<2023&&!loose){const y=en.year;pr=(y>=2020?'swsh':y>=2017?'sm':'old')+'-'+y;how=`© ${y}, no number${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
+  else if(side){const c=inFam(side);
+    if(c.length&&c[0].s>=.65){pr=c[0].x.pr;how=`matched to your picture: ${refTxt(c[0])}${RR.length>1?' (the other design: '+RR.filter(o=>o!==c[0]).map(o=>o.s.toFixed(2)).join(', ')+')':''}${fam?' · “Basic” / set mark read':border==='y'?' · yellow border':border==='g'?' · grey border':''}`}
+    else{pr=side==='sv'?'sv':'yb';how=`a new printing — ${c.length?'it doesn’t look like your picture of this one ('+refTxt(c[0])+')':'you have no picture of this type with a '+(side==='sv'?'grey':'yellow')+' border'}: your own photo until you add its picture`}}
+  else if(RR.length){how=`can’t tell which of your pictures this is (${lkTxt})${border?'':' · border unclear'}`}
+  else if(fam){if(idx>=0){if(inSet){pr=fam+'-'+pad3(Math.floor((en.n-1)/8)*8+idx+1);how=`printed ${fam.toUpperCase()} ${pad3(en.n)}`}
       else{const h=enHave(type,q=>q.startsWith(fam+'-'));pr=h||fam+'-'+pad3(idx+1);how=`${en.set?'set mark read':en.basic?'the word “Basic”':eb&&eb.name?'name bar seen':'grey border'}, number not read → ${h?'the printing you already have':'taken as the plain one'}`}}}
-  else if(border==='y'||(en.year&&en.year<2023&&!loose)){const y=en.year;if(y){pr=(y>=2020?'swsh':y>=2017?'sm':'old')+'-'+y;how=`${border==='y'?'yellow border':'no “Basic”'}, © ${y}`}
+  else if(border==='y'){const y=en.year;if(y){pr=(y>=2020?'swsh':y>=2017?'sm':'old')+'-'+y;how=`yellow border, © ${y}`}
     else{const h=enHave(type,q=>/^(swsh|sm|old)-\d{4}$|^yb$/.test(q)),h2=h?null:enHave(null,q=>/^(swsh|sm|old)-\d{4}$/.test(q));pr=h||h2||'yb';how=`yellow border, © year not read${h?' → the printing you already have of this type':h2?' → the printing your other yellow-border Energies are':''}`}}
   else how=loose?'outline was a guess: printing not judged':'border unclear, nothing read that tells the printing';if(eb&&eb.dbg)how+=` · ${eb.dbg}${era?' · outline locked on a '+(era==='y'?'yellow':'grey')+' border':''}`;
   const P=enPrint(type,pr),id='energy:'+type+(pr?':'+pr:'');
   flog(`energy card → ${P.name} · ${P.set}${P.number?' #'+P.number:''} [${how}] (${nref?`symbol: ${S?`${ENERGY[S.type]} ${S.score.toFixed(2)}, next ${ENERGY[S.nextType]||'–'} ${S.next.toFixed(2)}`:'not found'}${ok?'':' · not clear enough'}${nref<8?` · ${nref} of 8 symbols known`:''} · `:'symbol: none known yet · '}colour: hue ${L.hue}° · sat ${L.sat} · val ${L.val} · coloured ${L.col}${L.wb?' · light corrected':''} → ${byC.type}${byC.sure?'':' ?'}${bySym&&bySym!==byC.type?' · the symbol overrules the colour':''})`);
   let sym='';if(!loose&&(border||fam)){const w=symCentre(card);if(w){sym=sym2s(w); // a clean look at this card's symbol
-      if(byN&&byN===type&&ENSRC[type]!=='official'&&(!ENSYM||!ENSYM[type])){ENSYM=ENSYM||{};ENSYM[type]=w;ENSRC[type]='scan';saveSym();flog(`symbol of ${ENERGY[type]} learned from this card (its printed number says which type it is)`)}}}
-  let img=P.dexId&&ENPIC&&ENPIC[P.dexId]?ENPIC[P.dexId].img:'';if(P.dexId&&!img)enMore();
+      if(byN&&byN===type&&!symStrong(type)&&(!ENSYM||!ENSYM[type])){ENSYM=ENSYM||{};ENSYM[type]=w;ENSRC[type]='scan';saveSym();flog(`symbol of ${ENERGY[type]} learned from this card (its printed number says which type it is)`)}}}
+  let img=P.ref?P.ref.img:P.dexId&&ENPIC&&ENPIC[P.dexId]?ENPIC[P.dexId].img:'';if(P.dexId&&!img)enMore();
   if(!img){img=ENOWN[id]||'';if(!loose&&(!img||(ENOWN['~'+id]&&!byPrint&&border))){const t=document.createElement('canvas');t.width=260;t.height=Math.round(260*card.height/card.width);t.getContext('2d').drawImage(card,0,0,t.width,t.height);img=t.toDataURL('image/jpeg',.78); // no official picture of this printing (yet): your own photo of it — the first good one, and a cleanly outlined one replaces one that was placed by the print
       if(Object.keys(ENOWN).length<80){ENOWN[id]=img;if(byPrint)ENOWN['~'+id]=1;else delete ENOWN['~'+id];try{save('cv.enown',ENOWN)}catch(e){}}}
     if(!img)flog(`no picture kept for this one: its outline was a guess${loose?' and its print didn’t place it':''} — the next clean scan of this printing fills it in`)}
@@ -2277,7 +2333,7 @@ async function startCam(fast){
   keepOn('cam',true);
   fastMode=!!fast;fastLast=null;fastLastFp=null;fastClear=true;fastPhotoTried=false;fastTried=0;fastStuck=false;fastWhy='';fastNote='';noCardN=0;unsteadyN=0;
   preEpoch++;preBusy=false;bgBusy=false;fastLastAt=0;cardAt=0;shooting=false;$('shoot').disabled=false;waitRef=null;waitQ=null;readThumb=null;readQ=null;waitN=0;waitBoost=0;lastThumb=null;prevR=null;coverN=0;settleN=0;wakeAt=0;wakeGrab=false;fastCovered='';readThumb=null; // a read left over from the last time the camera was open must not block this one
-$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;stackQ=null;energyRefs().then(()=>{if(fastMode)flog(`energy pictures: ${enWhy||'not looked up yet'} · symbols known: ${ENSYM&&Object.keys(ENSYM).length?Object.keys(ENSYM).map(t=>ENERGY[t]+(ENSRC[t]==='official'?'':' ('+(ENSRC[t]==='you'?'taught by you':'learned from a scan')+')')).join(', '):'none'} · own photos kept: ${Object.keys(ENOWN).filter(k=>k[0]!=='~').length}`)});idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
+$('camv').classList.toggle('fast',fastMode);if(fastMode){fillSets();saveTray();snapQ=null;stackQ=null;energyRefs().then(()=>{if(fastMode)flog(`energy pictures: ${enWhy||'not looked up yet'} · symbols known: ${ENSYM&&Object.keys(ENSYM).length?Object.keys(ENSYM).map(t=>ENERGY[t]+(ENSRC[t]==='official'?'':' ('+(ENSRC[t]==='yours'?'from your pictures':ENSRC[t]==='you'?'taught by you':'learned from a scan')+')')).join(', '):'none'} · own photos kept: ${Object.keys(ENOWN).filter(k=>k[0]!=='~').length} · your reference pictures: ${Object.keys(ENREF).length}`)});idxSync().catch(()=>{}).then(()=>buildIndex(load('cv.fastSet','')))}
   $('camerr').style.display='none';$('shoot').style.display='';$('camv').classList.add('open');
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){camErr('<b>Camera not available here.</b><br>Open the app from its <b>https://…github.io</b> link, not a downloaded file. You can still use <b>Albums</b> below.');return}
   try{
@@ -2360,6 +2416,7 @@ $('modal').addEventListener('click',e=>{
   if(e.target.id==='exp'){if(NATIVE&&NATIVE.saveText){let ok=false;try{ok=NATIVE.saveText('card-vault-backup-'+today()+'.json',backup())}catch(x){}toast(ok?'Backup saved to your Downloads folder':'Could not save — use Copy backup');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backup()],{type:'application/json'}));a.download='card-vault-backup-'+today()+'.json';a.click();return}
   if(e.target.id==='cpy'){copyText(backup()).then(()=>toast('Backup copied')).catch(()=>toast('Copy blocked — use Download'));return}
   if(e.target.id==='pasteGo'){restore($('paste').value);return}
+  if(e.target.id==='enClr'){if(e.target.dataset.sure){enRefClear().then(()=>settingsView());return}e.target.dataset.sure=1;e.target.textContent='Tap again to remove them';return}
   if(e.target.id==='sample'){const n=loadSample();close();toast(n?`Added ${n} sample card${n>1?'s':''} — refreshing prices…`:'Sample cards are already in your collection');if(n)refresh(true);return}
   if(e.target.id==='sampleOff'){const n=removeSamples();close();toast(`Removed ${n} sample card${n===1?'':'s'}`);return}
   if(e.target.id==='eraseAll'){const b=e.target;
@@ -2393,12 +2450,14 @@ $('modal').addEventListener('submit',e=>{
 $('modal').addEventListener('change',e=>{
   const te=e.target.closest('[data-te]');if(te){const x=tray.find(t=>t.tid===te.dataset.te),type=te.value;if(x&&ENERGY[type]){ // you corrected an Energy type: same printing, other type — its count moves there
       const m=/^(sve|mee)-(\d{3})$/.exec(x.pr||''),i=SVE_ORDER.indexOf(type),pr=m?(i>=0?m[1]+'-'+pad3(Math.floor((+m[2]-1)/8)*8+i+1):''):x.pr||'',P=enPrint(type,pr),id='energy:'+type+(pr?':'+pr:''),other=tray.find(t=>t!==x&&t.id===id);
-      if(x.sym&&ENSRC[type]!=='official'){try{const w=s2sym(x.sym);if(w.length===ESN*ESN){ENSYM=ENSYM||{};ENSYM[type]=w;ENSRC[type]='you';saveSym()}}catch(e){}} // and the scanner learns that symbol from you, if it has no official one for this type
+      if(x.sym&&!symStrong(type)){try{const w=s2sym(x.sym);if(w.length===ESN*ESN){ENSYM=ENSYM||{};ENSYM[type]=w;ENSRC[type]='you';saveSym()}}catch(e){}} // and the scanner learns that symbol from you, if it has no official one for this type
       if(other){other.qty=(other.qty||1)+(x.qty||1);tray=tray.filter(t=>t!==x)}
-      else{if(fastLast===x.id)fastLast=id;const pic=P.dexId&&ENPIC&&ENPIC[P.dexId];x.energy=type;x.id=id;x.pr=pr;x.name=P.name;x.set=P.set;x.number=P.number;if(pic)x.img=pic.img;else if(/^https?:/.test(x.img||''))x.img=ENOWN[id]||'';if(P.dexId&&!pic)enMore()}
+      else{if(fastLast===x.id)fastLast=id;const pic=P.ref||(P.dexId&&ENPIC&&ENPIC[P.dexId]);x.energy=type;x.id=id;x.pr=pr;x.name=P.name;x.set=P.set;x.number=P.number;if(pic)x.img=pic.img;else if(/^https?:/.test(x.img||'')||Object.values(ENREF).some(r=>r.img===x.img))x.img=ENOWN[id]||''; // (a reference picture of the other type must not stay on the row)
+      if(P.dexId&&!pic)enMore()}
       saveTray();trayView()}return}
   if(e.target.id==='cam2'&&e.target.files[0]){const f=e.target.files[0];addView();scan(f);return}
   if(e.target.id==='imp'&&e.target.files[0]){e.target.files[0].text().then(restore)}
+  if(e.target.id==='enImp'&&e.target.files[0]){e.target.files[0].text().then(enPack)}
   if(e.target.id==='fv'&&draft)renderPbox();
   if((e.target.id==='fgr'||e.target.id==='fgd')&&draft){renderPbox();lookupGraded()}
 });
@@ -2408,6 +2467,7 @@ const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
 markOldSamples();
 setTimeout(idxResume,6000);
+enDB.get('refs').then(v=>{if(v&&typeof v==='object'&&Object.keys(v).length){ENREF=v;return enRefReady()}}).catch(()=>{});
 setTimeout(()=>{if(cards.some(c=>c.energy)||tray.some(t=>t.energy))energyRefs()},4000); // Energies saved with your own photo get their official picture
 $('ver').textContent=VERSION+(NATIVE?' · app'+(NATIVE.version?' '+NATIVE.version():''):'');
 setTab(load('cv.tab','home'));
