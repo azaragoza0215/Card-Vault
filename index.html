@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.37</small>
+        <small class="ver" id="ver">v0.0.38</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -259,7 +259,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.37'; // bump on every change
+const VERSION='v0.0.38'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1142,8 +1142,8 @@ async function scan(file,guide,info,hint,extras,noMemory){
         const EP=(ev[0]&&ev[0].P)||P,tc=enTight(EP.canvas,ev[0]&&ev[0].r.ln,true),mk=fastLog[fastLog.length-1],c=energyCard(en,tc||EP.canvas,null,tc?false:!EP.found,null,!!tc),at=fastLog.lastIndexOf(mk); // (no light correction from the surroundings here: a Snapshot is taken on any table, not in the white box Fast scan looks into)
         dbg.notes.push(`A basic Energy${en.year?' (© '+en.year+')':''}${en.set?' ('+en.set.toUpperCase()+(en.n?' '+pad3(en.n):'')+')':''}: counted with the Energies${tc?' · the outline reached past the card, so it was placed by its own print (the word ENERGY at its top, the © line at its bottom)':''}`,...(at<0?fastLog.slice(-3):fastLog.slice(at+1)).map(x=>x.replace(/^\d\d:\d\d:\d\d /,'')));
         addToTray(c);timeNote();const it=tray.find(x=>x.id===c.id);
-        show('Energy — counted',`${esc(c.name)} · ${esc(c.setName||'')}${c.localId?' #'+esc(c.localId):''}<br>It is in your scan tray${it&&it.qty>1?' (×'+it.qty+')':''}. Open the tray to fix the type if it is wrong, then add it to your collection.`,c.img||flat,true);
-        $('sres').innerHTML='<button type="button" class="btn" id="opentray" style="grid-column:1/-1;min-height:48px">Open scan tray</button>';return}}
+        show('Energy — counted',`${esc(c.name)} · ${esc(c.setName||'')}${c.localId?' #'+esc(c.localId):''}<br>It is in your scan tray${it&&it.qty>1?' (×'+it.qty+')':''}. Add it below — or open the tray first if the type is wrong.`,c.img||flat,true);
+        $('sres').innerHTML=`<button type="button" class="btn" id="trayadd" style="grid-column:1/-1;min-height:48px">${trayCount()>1?`Add all ${trayCount()} cards in the tray to my collection`:'Add to collection'}</button><button type="button" class="ghost" id="opentray" style="grid-column:1/-1;min-height:44px">Open scan tray</button>`;return}}
     if(!r.num&&!r.name)throw new Error(ctl.stopped?`Stopped before the name or number was read (${ctl.why})`:'Couldn’t read the name or number. Fill the frame with the card, avoid glare, and hold steady');
     ctl.limit=Math.max(ctl.limit,Date.now()-ctl.t0+20000);ctl.stopped=false;ctl.why=''; // looking the card up gets its own 20 s
     const M=await step(findMatches(r,mv));if(!mine())return;mark('looking it up');if(!M){timeNote();dbg.notes.push('Looking the card up stopped: '+ctl.why);if(r.name)$('sq').value=r.name.name;if(r.num)$('sset').value=r.num.n;throw new Error(`Read ${r.name?r.name.name:'no name'} · ${r.num?r.num.n+'/'+r.num.tot:'no number'}, but the card database did not answer in time`)}let cand=M.cand;results=M.results;let best=M.best,pic=null;
@@ -2132,12 +2132,14 @@ function energySymbol(card,loose){ // the big symbol in the middle of the card �
     return symSearch(G,GW,GW,stepsOf(GW/2-.08*u,GW/2+.08*u,.02*u),stepsOf(GW/2-.08*u,GW/2+.08*u,.02*u),[.2,.23,.26,.3,.34,.38,.42].map(v=>v*u))}catch(e){return null}}
 function enMigrate(){ // Energies already in the tray or the vault: the label and the picture of their printing (your reference picture first, then the card database's, else what they have)
   let a=false,b=false;const fix=(x,vault)=>{if(!x.energy)return false;let ch=false;
+    if(x.pr==='yb'||x.pr==='sv'){const fam=x.pr==='sv'?/^(sve|mee)-\d{3}$/:/^(swsh|sm|old)-\d{4}$/,c=Object.values(ENREF).filter(r=>r.type===x.energy&&fam.test(r.pr));if(c.length===1){x.pr=c[0].pr;x.id='energy:'+x.energy+':'+x.pr;ch=true}} // (the same call a new scan of that card gets)
     if(x.pr){const P=enPrint(x.energy,x.pr);if(x.name!==P.name||(x.set||'')!==P.set||(x.number||'')!==P.number){x.name=P.name;x.set=P.set;x.number=P.number;ch=true}
       const pic=P.ref?{img:P.ref.img,big:''}:/^(sve|mee)-\d{3}$/.test(x.pr)&&ENPIC&&ENPIC[x.pr]||null;if(pic&&x.img!==pic.img){x.img=pic.img;if(vault)x.imgLarge=pic.big||pic.img;ch=true}}
     else if(/^https?:/.test(x.img||'')){ // counted before printings were told apart; v0.0.29 gave these a picture found by name, which is a rare gold print. Now: the plain Scarlet & Violet picture, or none
       const i=SVE_ORDER.indexOf(x.energy),k=i>=0?'sve-'+pad3(i+1):'',R=ENREF[enKey(x.energy,k)],pl=R?{img:R.img,big:R.img}:i>=0&&ENPIC&&ENPIC[k],want=pl?pl.img:'';if(x.img!==want){x.img=want;if(vault)x.imgLarge=pl?pl.big:'';ch=true}}
     return ch};
   for(const x of tray)if(fix(x,false))a=true;for(const x of cards)if(fix(x,true))b=true;
+  const merge=L=>{const seen={};for(let i=0;i<L.length;i++){const x=L[i];if(!x.energy||x.pick)continue;const f=seen[x.id];if(f){f.qty=(f.qty||1)+(x.qty||1);L.splice(i--,1)}else seen[x.id]=x}};if(a)merge(tray);if(b)merge(cards); // two rows that are now the same printing: one row, counts added
   if(a)save('cv.tray',tray);if(b){save(K.cards,cards);try{touch('main');renderAll()}catch(e){}}}
 async function enPicOf(id,type){ // one Energy card of the database, by its number → its picture, or {no: why not}
   let f;try{f=await dex('/cards/'+id)}catch(e){return {no:'lookup failed ('+(e&&e.message||e)+')'}}
@@ -2182,8 +2184,8 @@ function energyCard(en,card,frame,loose,era,byPrint){const L=energyLook(card,fra
   if(idx>=0&&inSet){pr=fam+'-'+pad3(Math.floor((en.n-1)/8)*8+idx+1);how=`printed ${fam.toUpperCase()} ${pad3(en.n)}${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
   else if(!en.basic&&!fam&&en.year&&en.year<2023&&!loose){const y=en.year;pr=(y>=2020?'swsh':y>=2017?'sm':'old')+'-'+y;how=`© ${y}, no number${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
   else if(side){const c=inFam(side);
-    if(c.length&&c[0].s>=.65){pr=c[0].x.pr;how=`matched to your picture: ${refTxt(c[0])}${RR.length>1?' (the other design: '+RR.filter(o=>o!==c[0]).map(o=>o.s.toFixed(2)).join(', ')+')':''}${fam?' · “Basic” / set mark read':border==='y'?' · yellow border':border==='g'?' · grey border':''}`}
-    else{pr=side==='sv'?'sv':'yb';how=`a new printing — ${c.length?'it doesn’t look like your picture of this one ('+refTxt(c[0])+')':'you have no picture of this type with a '+(side==='sv'?'grey':'yellow')+' border'}: your own photo until you add its picture`}}
+    if(c.length){pr=c[0].x.pr;how=`${c[0].s>=.65?'matched to your picture':'taken as your photo of this type with this border (a weak likeness — shadow, blur or glare — and no year or number was read that says it is another printing)'}: ${refTxt(c[0])}${RR.length>1?' (the other design: '+RR.filter(o=>o!==c[0]).map(o=>o.s.toFixed(2)).join(', ')+')':''}${fam?' · “Basic” / set mark read':border==='y'?' · yellow border':border==='g'?' · grey border':''}`}
+    else{pr=side==='sv'?'sv':'yb';how=`a new printing — you have no photo of this type with a ${side==='sv'?'grey':'yellow'} border: your own photo until you add one`}}
   else if(RR.length){how=`can’t tell which of your pictures this is (${lkTxt})${border?'':' · border unclear'}`}
   else if(fam){if(idx>=0){if(inSet){pr=fam+'-'+pad3(Math.floor((en.n-1)/8)*8+idx+1);how=`printed ${fam.toUpperCase()} ${pad3(en.n)}`}
       else{const h=enHave(type,q=>q.startsWith(fam+'-'));pr=h||fam+'-'+pad3(idx+1);how=`${en.set?'set mark read':en.basic?'the word “Basic”':eb&&eb.name?'name bar seen':'grey border'}, number not read → ${h?'the printing you already have':'taken as the plain one'}`}}}
