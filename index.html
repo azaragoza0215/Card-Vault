@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.44</small>
+        <small class="ver" id="ver">v0.0.45</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -104,8 +104,8 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 .empty{text-align:center;padding:40px 16px;color:var(--mute)}
 .empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
 .credit{font-size:13px;color:var(--mute);margin:12px 2px 0}.credit a,.prices a{color:inherit}
-.homeOnly{}body[data-tab="vault"] .homeOnly,body[data-tab="soon"] .homeOnly{display:none}
-body:not([data-tab="vault"]) #vaultView{display:none}body:not([data-tab="soon"]) #soonView{display:none}
+.homeOnly{}body[data-tab="vault"] .homeOnly,body[data-tab^="soon"] .homeOnly{display:none}
+body:not([data-tab="vault"]) #vaultView{display:none}body:not([data-tab^="soon"]) #soonView{display:none}
 body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 body:not([data-tab="home"]) .hero{padding-bottom:16px}
 .vhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;flex-wrap:wrap}.vhead h2{margin:0;font-size:22px}
@@ -159,8 +159,8 @@ body:not([data-tab="home"]) .hero{padding-bottom:16px}
   <button type="button" data-tab="home" id="navHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Home</button>
   <button type="button" data-tab="vault" id="navVault"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="7" y="3" width="12" height="16" rx="2"/><path d="M5 6v13a2 2 0 0 0 2 2h9"/></svg>Card Vault</button>
   <button type="button" class="camb" id="navCam" aria-label="Scan cards"><span class="c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>Scan</button>
-  <button type="button" id="navSet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</button>
   <button type="button" data-tab="soon" id="navSoon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>Coming soon</button>
+  <button type="button" data-tab="soon2" id="navSoon2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>Coming soon</button>
 </nav>
 
 <style>
@@ -268,7 +268,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.44'; // bump on every change
+const VERSION='v0.0.45'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -373,10 +373,10 @@ window.addEventListener('scroll',topCheck,{passive:true});
 function camMenu(){
   open(`<h3>Scan cards<button data-x aria-label="Close">×</button></h3>
   <div class="camopts">
-    <button type="button" class="copt" id="fast"><span>⚡</span><div><b>Fast scan</b><small>Cards one after another into a tray — best for piles and stacks</small></div></button>
-    <button type="button" class="copt" id="snap"><span>📷</span><div><b>Snapshot</b><small>One card, one photo, then pick from the results</small></div></button>
-    <label class="copt"><span>🖼️</span><div><b>From your photos</b><small>Scan a picture that's already on your phone</small></div><input type="file" id="cam2" accept="image/*" hidden></label>
-    ${tray.length?`<button type="button" class="copt" id="opentray"><span>🗂️</span><div><b>Review tray (${trayCount()})</b><small>Scanned cards waiting to be added</small></div></button>`:''}
+    <button type="button" class="copt" id="snap"><span>📷</span><div><b>Snapshot</b></div></button>
+    <label class="copt"><span>🖼️</span><div><b>Photo album</b></div><input type="file" id="cam2" accept="image/*" hidden></label>
+    <button type="button" class="copt" id="fast"><span>⚡</span><div><b>Fast scan</b></div></button>
+    ${tray.length?`<button type="button" class="copt" id="opentray"><span>🗂️</span><div><b>Review tray (${trayCount()})</b></div></button>`:''}
   </div>`)}
 /* ---------- Card pictures ---------- */
 const picTried={};
@@ -2511,7 +2511,7 @@ $('fset').onchange=e=>{save('cv.fastSet',e.target.value);bgFrames=[];seen=null;b
 $('cam').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f){stopCam();if(!$('scanbox'))addView();scan(f)}};
 
 /* ---------- Events ---------- */
-$('setBtn').onclick=settingsView;$('navSet').onclick=settingsView;$('navCam').onclick=camMenu;
+$('setBtn').onclick=settingsView;$('navCam').onclick=camMenu;
 document.querySelector('.nav').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab)});
 $('homeLists').onclick=e=>{const a=e.target.closest('[data-all]');if(a){$('sort').value=a.dataset.all;renderList();return setTab('vault')}
   const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
@@ -2611,7 +2611,7 @@ enLoaded=enDB.get('refs').then(v=>{if(v&&typeof v==='object'&&Object.keys(v).len
     if(load('cv.enref.pack','')===sig&&j.cards.every(c=>c&&ENREF[enKey(c.type,c.pr)]))return;await enImport(j);save('cv.enref.pack',sig);enPackNew=true}catch(e){}});
 enLoaded.then(()=>{if(enPackNew)enCloudPush().catch(()=>{})});
 setTimeout(()=>{enLoaded.catch(()=>{}).then(()=>{if(cards.some(c=>c.energy)||tray.some(t=>t.energy))energyRefs()})},4000); // Energies saved with your own photo get their official picture
-$('ver').textContent=VERSION+(NATIVE?' · app'+(NATIVE.version?' '+NATIVE.version():''):'');
+$('ver').textContent=VERSION;
 setTab(load('cv.tab','home'));
 renderAll();
 // Sync first, then refresh prices: a start-up price refresh on a device that is behind must not make it overwrite the newer cloud copy
