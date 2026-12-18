@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.40</small>
+        <small class="ver" id="ver">v0.0.41</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -259,7 +259,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.40'; // bump on every change
+const VERSION='v0.0.41'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1318,6 +1318,7 @@ function settingsView(){
     ${vaultOn()?`<p class="note" style="margin:0">On ✓ — the passcode is saved on this phone. You won’t be asked for it again.</p>
     <button type="button" class="btn" id="vupdate" style="width:100%">↻ Update now</button>
     <p class="note" id="vstat" style="margin:0">${esc(cloudStatus())}</p>
+    ${bakLeft().length?`<p class="note" style="margin:0">The last cloud load dropped ${bakLeft().length} card${bakLeft().length===1?'':'s'} this device had (another device saved an older list).</p><button type="button" class="ghost" id="vundo" style="width:100%">Bring those ${bakLeft().length} back</button>`:''}
     <details class="dbg vmore"><summary>More cloud options</summary>
       <div class="acts2"><button type="button" class="ghost" id="vpush">Save to cloud now</button><button type="button" class="ghost" id="vpull">Load from cloud</button></div>
       <p class="note" style="margin:8px 0 4px">Passcode saved on this phone (clear it and tap Change to turn cloud save off):</p>
@@ -1357,7 +1358,11 @@ function backup(){return JSON.stringify({v:1,cards,hist},null,1)}
 /* ---------- Cloud save (your Worker + Cloudflare KV) ---------- */
 let known=load('cv.known',{}); // TCGdex id -> {id,name,localId,setName,setTotal,img,fps:[{a,w,c,src}]}
 const cloudT={main:load('cv.t.main',0),known:load('cv.t.known',0)},pushT={};let cloudMsg=load('cv.cloudMsg','');
-function touch(k){cloudT[k]=Date.now();save('cv.t.'+k,cloudT[k]);if(k==='main')keepSoon(8000);if(load('cv.vaultPass','')){clearTimeout(pushT[k]);pushT[k]=setTimeout(()=>cloudPush(k),k==='main'?6000:20000)}}
+let cloudOk=false,touchLate={},lastPull={};
+function cloudReady(){ // the first sync of this session has been tried: from here on changes count as this device's own
+  if(cloudOk)return;cloudOk=true;const l=touchLate;touchLate={};try{enMigrate()}catch(e){}for(const k in l)if(!lastPull[k])touch(k)}
+function touch(k){if(!cloudOk&&load('cv.vaultPass','')){touchLate[k]=1;return} // (held until the first sync has run: this device may be behind)
+  cloudT[k]=Date.now();save('cv.t.'+k,cloudT[k]);if(k==='main')keepSoon(8000);if(load('cv.vaultPass','')){clearTimeout(pushT[k]);pushT[k]=setTimeout(()=>cloudPush(k),k==='main'?6000:20000)}}
 const vaultOn=()=>!!load('cv.vaultPass','')&&!/passcode/i.test(cloudMsg||'');
 function cloudStatus(){return load('cv.vaultPass','')?(cloudMsg||'Not synced yet'):'Off — your cards are saved on this device only'}
 function setCloudMsg(m){cloudMsg=m;save('cv.cloudMsg',m);const e=$('vstat');if(e)e.textContent=m}
@@ -1367,11 +1372,17 @@ async function vault(k,method,body){
   const r=await fetch(PPT_PROXY+'/vault/'+k,{method,headers:{'X-Vault-Pass':load('cv.vaultPass',''),...(body?{'Content-Type':'application/json'}:{})},body,keepalive:!!body&&body.length<60000});
   if(r.status===401)throw new Error('Wrong passcode');if(r.status===501)throw new Error('Cloud save isn’t set up on the Worker yet (KV binding missing)');
   if(!r.ok)throw new Error('Cloud error '+r.status);return r.json()}
+function mergeCloud(d){ // the cloud copy was changed by another device after this one last matched it, and this device has changes of its own: its cards are kept AND the cloud's cards this device lacks are taken in
+  if(!d||!Array.isArray(d.cards))return 0;const have=new Set(cards.map(c=>c.uid));let n=0;for(const c of d.cards)if(c&&c.uid&&!have.has(c.uid)){cards.push(c);n++}
+  if(n){save(K.cards,cards);try{renderAll()}catch(e){}toast(`${n} card${n===1?'':'s'} another device added were kept`,4000)}return n}
 async function cloudPush(k){if(!load('cv.vaultPass',''))return;
-  try{await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,cloudT[k]);setCloudMsg('Saved to cloud '+new Date().toLocaleString())}
+  try{if(k==='main'){const d=await vault('main','GET');if(d&&(d.t||0)>load('cv.up.main',0)&&(d.t||0)!==cloudT.main)mergeCloud(d)}
+    await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,cloudT[k]);setCloudMsg('Saved to cloud '+new Date().toLocaleString())}
   catch(e){setCloudMsg('Cloud save failed: '+(e.message||'offline')+' — will retry')}}
 function applyCloud(k,d){
-  if(k==='main'){cards=d.cards||[];hist=d.hist||{};tray=d.tray||[];markOldSamples();save(K.cards,cards);save(K.hist,hist);save('cv.tray',tray);renderAll()}
+  lastPull[k]=1;
+  if(k==='main'){{const got=new Set((d.cards||[]).map(c=>c.uid)),gone=cards.filter(c=>!got.has(c.uid));if(gone.length>=3){try{localStorage.setItem('cv.bak',JSON.stringify({t:Date.now(),cards:gone.map(slim)}))}catch(e){}}}
+    cards=d.cards||[];hist=d.hist||{};tray=d.tray||[];markOldSamples();save(K.cards,cards);save(K.hist,hist);save('cv.tray',tray);renderAll()}
   else{known=d.known||{};save('cv.known',known)}
   cloudT[k]=d.t||Date.now();save('cv.t.'+k,cloudT[k]);save('cv.up.'+k,cloudT[k])}
 async function cloudSync(force){if(force!=='pull'&&!load('cv.memReset10',false)){save('cv.memReset10',true);if(Object.keys(known).length){known={};save('cv.known',known);cloudT.known=Date.now();save('cv.t.known',cloudT.known)}} // newer side wins; nothing is lost when one side is empty
@@ -1380,12 +1391,14 @@ async function cloudSync(force){if(force!=='pull'&&!load('cv.memReset10',false))
     try{const d=await vault(k,'GET');
       const local=cloudT[k]||0,emptyLocal=k==='main'?!cards.length:!Object.keys(known).length;
       if(d&&(force==='pull'||force==='first'||(d.t||0)>local||(emptyLocal&&d.t&&d.t>load('cv.wiped',0)))){applyCloud(k,d);pulled++} // first link on a device: the cloud copy wins
-      else if(!d||local>(d.t||0)||force==='push')await vault(k,'PUT',JSON.stringify(blobOf(k)))}
+      else if(!d||local>(d.t||0)||force==='push'){if(k==='main'&&d&&force!=='push'&&(d.t||0)>load('cv.up.main',0))mergeCloud(d);await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,cloudT[k])}}
     catch(e){setCloudMsg('Cloud sync failed: '+(/fetch|network|load failed/i.test(e.message||'')?'no connection — try again':e.message||'offline'));return}}
   enCloudSync().then(n=>{if(n){toast(`${n} photo${n===1?'':'s'} loaded from your cloud`);try{if($('enstat'))settingsView();else if($('enImp'))photosView()}catch(e){}}}).catch(()=>{});
   setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud');idxSync().catch(()=>{});keepSoon(3000)}
 let syncBusy=false,syncAt=0;
-async function syncNow(){if(syncBusy)return;syncBusy=true;syncAt=Date.now();try{await cloudSync()}catch(e){}finally{syncBusy=false}}
+async function syncNow(){if(syncBusy)return;syncBusy=true;syncAt=Date.now();try{await cloudSync()}catch(e){}finally{syncBusy=false;cloudReady()}}
+setTimeout(cloudReady,12000); // (a sync that never answers must not hold changes back for ever)
+const bakLeft=()=>{const b=load('cv.bak',null);if(!b||!Array.isArray(b.cards)||Date.now()-(b.t||0)>14*864e5)return [];const have=new Set(cards.map(c=>c.uid));return b.cards.filter(c=>c&&c.uid&&!have.has(c.uid))};
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='hidden'){for(const k of ['main','known'])if(pushT[k]&&cloudT[k]>load('cv.up.'+k,0)){clearTimeout(pushT[k]);cloudPush(k)}}
   else if(Date.now()-syncAt>60000)syncNow()}); // coming back to the app: pick up what another device changed (or erased) before anything is edited here
@@ -2480,9 +2493,10 @@ $('modal').addEventListener('click',e=>{
     if(!b.dataset.sure){b.dataset.sure=1;b.textContent=cards.length?`Tap again to erase ${cards.length} card${cards.length===1?'':'s'} for good`:'Tap again to erase everything';setTimeout(()=>{if(b.isConnected&&b.dataset.sure==='1'){delete b.dataset.sure;b.textContent='Erase all data'}},6000);return}
     b.dataset.sure=2;b.disabled=true;b.textContent='Erasing…';
     eraseAll().then(r=>{close();toast(r.cloud==='later'?'Erased on this device — the cloud copy follows when you’re back online':r.cloud==='ok'?'Erased here and in your cloud save':'All data erased')});return}
-  if(e.target.id==='vsave'){const v=$('vpass').value.trim();save('cv.vaultPass',v);setCloudMsg(v?'Connecting…':'');settingsView();if(v)cloudSync('first').then(()=>settingsView());return}
+  if(e.target.id==='vsave'){const v=$('vpass').value.trim();save('cv.vaultPass',v);setCloudMsg(v?'Connecting…':'');settingsView();if(v)cloudSync('first').catch(()=>{}).then(()=>{cloudReady();settingsView()});return}
   if(e.target.id==='vupdate'){const b=e.target;if(syncBusy)return;b.disabled=true;syncBusy=true;setCloudMsg('Updating…'); // one button: whichever side is newer wins, then both match
     cloudSync().catch(()=>{}).then(()=>{syncBusy=false;b.disabled=false;if(!vaultOn())settingsView()});return}
+  if(e.target.id==='vundo'){const back=bakLeft();for(const c of back)cards.push(c);try{localStorage.removeItem('cv.bak')}catch(e){}persist();renderAll();toast(`${back.length} card${back.length===1?'':'s'} brought back`);settingsView();return}
   if(e.target.id==='vpush'){setCloudMsg('Saving…');cloudSync('push');return}
   if(e.target.id==='vpull'){if(e.target.dataset.sure){setCloudMsg('Loading…');cloudSync('pull')}else{e.target.dataset.sure=1;e.target.textContent='Tap again — replaces this device’s data'}return}
   if(e.target.id==='memView')return memoryView();
