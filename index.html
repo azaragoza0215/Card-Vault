@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.36</small>
+        <small class="ver" id="ver">v0.0.37</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -117,6 +117,8 @@ body:not([data-tab="home"]) .hero{padding-bottom:16px}
 .bigc .bh i{font-style:normal;font-size:18px;font-weight:800;flex:none}
 .bigc img,.bigc .ph{width:100%;height:auto;aspect-ratio:63/88;object-fit:contain;border-radius:4.4%/3.2%;display:block;background:transparent}
 .bigc .ph{background:var(--line)}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:12px 10px}.pbig{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:22px}.pbig .bigc{scroll-margin-top:72px}
+.pcell{display:block;background:transparent;border:0;border-radius:0;padding:0;min-height:0;text-align:start;font-weight:400;color:var(--ink);min-width:0}.pcell img{width:100%;height:auto;aspect-ratio:63/88;object-fit:contain;border-radius:4.4%/3.2%;display:block}.pcell b{display:block;font-size:12px;font-weight:600;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pcell span{display:block;font-size:11px}
 .hhead{display:flex;align-items:baseline;justify-content:space-between;margin:20px 2px 8px}.hhead h2{margin:0;font-size:17px}
 .link{background:transparent;color:var(--red);font-weight:700;min-height:32px;padding:0 4px}
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
@@ -257,7 +259,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.36'; // bump on every change
+const VERSION='v0.0.37'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1330,11 +1332,8 @@ function settingsView(){
     <div class="acts2"><button type="button" class="ghost" id="memView">See what it learned</button><button type="button" class="ghost" id="learnAll">Learn my collection's pictures</button></div>
   </div>
   <div class="f" style="margin-bottom:18px">
-    <b>Energy pictures</b>
-    <p class="note" style="margin:0">Reference pictures of the Energy printings you own. Scanned Energies are matched to exactly one of them; an Energy that matches none gets your own photo until you add its picture. The app brings its own set with it (nothing to import) and keeps a copy in your cloud save. A pack file adds more.</p>
-    <p class="note" id="enstat" style="margin:0">${esc(enRefLine())}</p>
-    <p class="note" id="endb" style="margin:0">Card database: ${esc(enBusy?'checking…':enWhy||'not checked yet')}</p>
-    <div class="acts2"><label class="btn" style="display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:44px;border-radius:12px;cursor:pointer">Import a picture pack<input type="file" id="enImp" hidden></label>${Object.keys(ENREF).length?'<button type="button" class="danger" id="enClr">Remove</button>':''}</div>
+    <b>Upload Photos</b>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><p class="note" id="enstat" style="margin:0">${esc(enRefLine())}</p><button type="button" class="link" id="enView">Click to view</button></div>
   </div>
   <div class="f">
     <b>Backup &amp; move devices</b>
@@ -1383,7 +1382,7 @@ async function cloudSync(force){if(force!=='pull'&&!load('cv.memReset10',false))
       if(d&&(force==='pull'||force==='first'||(d.t||0)>local||(emptyLocal&&d.t&&d.t>load('cv.wiped',0)))){applyCloud(k,d);pulled++} // first link on a device: the cloud copy wins
       else if(!d||local>(d.t||0)||force==='push')await vault(k,'PUT',JSON.stringify(blobOf(k)))}
     catch(e){setCloudMsg('Cloud sync failed: '+(/fetch|network|load failed/i.test(e.message||'')?'no connection — try again':e.message||'offline'));return}}
-  enCloudSync().then(n=>{if(n){toast(`${n} Energy pictures loaded from your cloud`);try{if($('enstat'))settingsView()}catch(e){}}}).catch(()=>{});
+  enCloudSync().then(n=>{if(n){toast(`${n} photo${n===1?'':'s'} loaded from your cloud`);try{if($('enstat'))settingsView();else if($('enImp'))photosView()}catch(e){}}}).catch(()=>{});
   setCloudMsg((pulled?'Loaded from cloud ':'In sync ')+new Date().toLocaleString());if(pulled)toast('Loaded your collection from the cloud');idxSync().catch(()=>{});keepSoon(3000)}
 let syncBusy=false,syncAt=0;
 async function syncNow(){if(syncBusy)return;syncBusy=true;syncAt=Date.now();try{await cloudSync()}catch(e){}finally{syncBusy=false}}
@@ -1629,8 +1628,8 @@ async function eraseAll(){const n=cards.length,name='card-vault-before-erase-'+t
   try{for(const k of ['main','known']){await vault(k,'PUT',JSON.stringify(blobOf(k)));save('cv.up.'+k,t)}
     setCloudMsg('Erased here and in your cloud save '+new Date().toLocaleString());return {n,cloud:'ok'}}
   catch(e){setCloudMsg('Erased on this device. The cloud copy is erased the next time this device syncs.');for(const k of ['main','known'])pushT[k]=setTimeout(()=>cloudPush(k),20000);return {n,cloud:'later'}}}
-function enPack(txt){let j;try{j=JSON.parse(txt)}catch(e){toast('That file isn’t an Energy picture pack');return}if(!j||!j.cardVaultEnergyPack){toast('That file isn’t an Energy picture pack');return}
-  toast('Adding the pictures…');enImport(j).then(async n=>{const c=await enCloudPush();toast(`${n} Energy picture${n===1?'':'s'} added${c==='saved'?' and saved to your cloud':c==='later'?' — they go to your cloud when there is a connection':''}`);try{if($('enstat'))settingsView()}catch(e){}}).catch(e=>toast('Couldn’t add them: '+(e&&e.message||e)))}
+function enPack(txt){let j;try{j=JSON.parse(txt)}catch(e){toast('That file isn’t a photo pack');return}if(!j||!j.cardVaultEnergyPack){toast('That file isn’t a photo pack');return}
+  toast('Adding the photos…');enImport(j).then(async n=>{const c=await enCloudPush();toast(`${n} photo${n===1?'':'s'} added${c==='saved'?' and uploaded':c==='later'?' — they upload when there is a connection':''}`);try{if($('enstat'))settingsView();else if($('enImp'))photosView()}catch(e){}}).catch(e=>toast('Couldn’t add them: '+(e&&e.message||e)))}
 function restore(txt){try{const j=JSON.parse(txt);if(j&&j.cardVaultEnergyPack)return enPack(txt);if(!Array.isArray(j.cards))throw 0;cards=j.cards;hist=j.hist||{};persist();close();renderAll();toast('Imported '+cards.length+' cards')}catch(e){toast('That file isn’t a Card Vault backup')}}
 
 /* ---------- Live camera ---------- */
@@ -2056,7 +2055,7 @@ function enBorder(card){ // what the flattened picture itself shows of the print
       let above=0;for(let y=i-1;y>=0&&rows[y]>=1;y--)above++;const len=(j-i)/H,ok=j<N&&j<=.18*H&&len<=.13&&((len>=.03&&above>=.025*H)||(len>=.07&&i<=.03*H)); // (a band that runs out of the top fifth is artwork glow, not a bar)
       if(ok&&!name){name=true;bar=`${(i/H*100).toFixed(1)}–${(j/H*100).toFixed(1)}% with ${(above/H*100).toFixed(1)}% light above`}i=j+1}
     return {name,yel,dbg:`name bar ${name?bar:'none'} · yellow rows top ${tY} bottom ${bY}, columns left ${lY} right ${rY}`}}catch(e){return null}}
-/* Your reference pictures of Energy printings. They come in from a picture-pack file you import (Settings → Energy pictures) and stay on this device, in its own little database — they are not part of the app's page.
+/* Your reference pictures of Energy printings. They come in from a picture-pack file you import (Settings → Upload Photos) and stay on this device, in its own little database — they are not part of the app's page.
    A scanned Energy is matched to exactly one of them: its type by the symbol, its design by how the whole card looks next to each picture of that type. An Energy that matches none is a new printing: it gets your own photo until you add its picture. */
 let ENREF={},ENREFV={},enLoaded=Promise.resolve();const enKey=(type,pr)=>type+':'+(pr||''),symStrong=t=>ENSRC[t]==='official'||ENSRC[t]==='yours';
 const enDB={p:null,open(){return this.p||(this.p=new Promise((res,rej)=>{const r=indexedDB.open('cardvault-energy',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
@@ -2082,7 +2081,7 @@ async function enRefReady(){ // after loading or importing: how each picture loo
   ENREFV=V;for(const t in sy){const a=new Float32Array(sy[t].length*ESN*ESN);sy[t].forEach((w,i)=>a.set(w,i*ESN*ESN));ENSYM=ENSYM||{};ENSYM[t]=a;ENSRC[t]='yours'}
   if(Object.keys(sy).length)saveSym();enMigrate();try{renderAll()}catch(e){}}
 async function enImport(j){ // a picture pack: {cardVaultEnergyPack:1,cards:[{type,pr,name,set,number,img}]} → your reference pictures
-  const list=(j&&j.cards||[]).filter(c=>c&&ENERGY[c.type]&&c.type!=='unknown'&&/^[a-z0-9\-]{1,20}$/.test(c.pr||'')&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.img||''));if(!list.length)throw new Error('no Energy pictures in that file');
+  const list=(j&&j.cards||[]).filter(c=>c&&ENERGY[c.type]&&c.type!=='unknown'&&/^[a-z0-9\-]{1,20}$/.test(c.pr||'')&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(c.img||''));if(!list.length)throw new Error('no photos in that file');
   let n=0;for(const c of list){const im=await picOf(c.img),th=document.createElement('canvas');th.width=260;th.height=Math.round(260*im.height/im.width);th.getContext('2d').drawImage(im,0,0,th.width,th.height);
     ENREF[enKey(c.type,c.pr)]={type:c.type,pr:c.pr,name:String(c.name||'').slice(0,80),set:String(c.set||'').slice(0,80),number:String(c.number||'').slice(0,12),img:th.toDataURL('image/jpeg',.84),big:c.img};n++}
   await enDB.set('refs',ENREF);await enRefReady();return n}
@@ -2093,12 +2092,21 @@ async function enCloudPush(){ // your reference pictures → your cloud save. 's
   try{await vault(ENCLOUD,'PUT',JSON.stringify({v:1,t,refs:ENREF}));save('cv.enref.dirty',0);save('cv.enref.up',t);return 'saved'}catch(e){return 'later'}}
 async function enCloudSync(){ // called whenever the app syncs: send what is waiting, else take the cloud copy when it is newer (or this device has none)
   if(!load('cv.vaultPass',''))return 0;await enLoaded;if(load('cv.enref.dirty',0)){await enCloudPush();return 0} // (first what this device itself holds: it must be read before anything is sent or replaced)
-  const d=await vault(ENCLOUD,'GET');if(!d||!d.refs||typeof d.refs!=='object'){if(Object.keys(ENREF).length)await enCloudPush();return 0} // nothing in the cloud yet: this device's pictures go upconst n=Object.keys(ENREF).length,m=Object.keys(d.refs).length;if(n?(d.t||0)<=load('cv.enref.t',0):!m)return 0;
+  const d=await vault(ENCLOUD,'GET');if(!d||!d.refs||typeof d.refs!=='object'){if(Object.keys(ENREF).length)await enCloudPush();return 0} // nothing in the cloud yet: this device's pictures go up
+  const n=Object.keys(ENREF).length,m=Object.keys(d.refs).length;if(n?(d.t||0)<=load('cv.enref.t',0):!m)return 0;
   const ok={};for(const k in d.refs){const r=d.refs[k];if(enRefOk(r)&&k===enKey(r.type,r.pr))ok[k]={type:r.type,pr:r.pr,name:String(r.name||'').slice(0,80),set:String(r.set||'').slice(0,80),number:String(r.number||'').slice(0,12),img:r.img,big:r.big||r.img}}
   if(!Object.keys(ok).length&&m)return 0;if(!Object.keys(ok).length){for(const t in ENSRC)if(ENSRC[t]==='yours'){delete ENSRC[t];if(ENSYM)delete ENSYM[t]}saveSym()}
   ENREF=ok;await enDB.set('refs',ENREF);save('cv.enref.t',d.t||Date.now());save('cv.enref.up',d.t||Date.now());await enRefReady();return Object.keys(ok).length}
-const enRefLine=()=>{const n=Object.keys(ENREF).length;if(!n)return 'None yet. Until a printing has a picture here, it shows your own scan photo.';const by={};for(const r of Object.values(ENREF))by[r.set||'?']=(by[r.set||'?']||0)+1;
-  return `${n} picture${n===1?'':'s'} on this device: ${Object.entries(by).map(([k,v])=>k+' ×'+v).join(' · ')} · ${!load('cv.vaultPass','')?'cloud save is off, so they are on this device only':load('cv.enref.dirty',0)?'waiting to go to your cloud save':load('cv.enref.up',0)?'also in your cloud save ✓':'not in your cloud save yet'}`};
+const enRefLine=()=>{const n=Object.keys(ENREF).length;if(!n)return 'No photos uploaded yet.';const on=!!load('cv.vaultPass',''),up=on&&!load('cv.enref.dirty',0)&&!!load('cv.enref.up',0);
+  return `${n} photo${n===1?'':'s'} ${up?'uploaded':'on this device, not uploaded yet'+(on?'':' (cloud save is off)')}`};
+function photosView(){ // Settings → Upload Photos → Click to view: every uploaded photo, grouped by the pack it belongs to — a plain gallery, with the vault's large view
+  const big=load('cv.pview','grid')==='big',G={},n=Object.keys(ENREF).length;for(const [k,r] of Object.entries(ENREF))(G[r.set||'Other']=G[r.set||'Other']||[]).push([k,r]);
+  const rank=r=>(parseInt(r.number)||900)+Math.max(0,SVE_ORDER.indexOf(r.type))/100,groups=Object.entries(G).sort((a,b)=>a[0].localeCompare(b[0]));for(const g of groups)g[1].sort((a,b)=>rank(a[1])-rank(b[1]));
+  open(`<h3>Uploaded photos<button data-x aria-label="Close">×</button></h3>
+  ${n?`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px"><p class="muted" style="margin:0">${esc(enRefLine())} · ${groups.length} pack${groups.length===1?'':'s'}</p><button type="button" class="vbtn" id="pvBtn" style="margin:0;flex:none">${big?'Small view':'Large view'}</button></div>
+  ${groups.map(([set,list])=>`<div class="hhead"><h2>${esc(set)}</h2><span class="muted">${list.length} photo${list.length===1?'':'s'}</span></div>
+  <div class="${big?'pbig':'pgrid'}">${list.map(([k,r])=>big?`<div class="bigc" id="pv-${esc(k)}"><div class="bh"><b>${esc(r.name)}</b><i>${r.number?'#'+esc(r.number):''}</i></div><img src="${r.big||r.img}" alt="${esc(r.name)}" loading="lazy"></div>`:`<button type="button" class="pcell" data-pv="${esc(k)}"><img src="${r.img}" alt="${esc(r.name)}" loading="lazy"><b>${esc(r.name)}</b>${r.number?`<span class="muted">#${esc(r.number)}</span>`:''}</button>`).join('')}</div>`).join('')}`:'<p class="muted" style="margin:0">No photos uploaded yet.</p>'}
+  <div class="acts2" style="margin-top:22px"><label class="ghost" style="display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:44px;border-radius:12px;cursor:pointer;font-weight:600">Add photos<input type="file" id="enImp" hidden></label>${n?'<button type="button" class="danger" id="enClr">Remove all</button>':''}</div>`)}
 const ESN=32,symCv=document.createElement('canvas');let ENPIC=(z=>z&&z.v===2?z.p:null)(load('cv.enpic',null)),ENSYM=null,ENSRC={},ENOWN=load('cv.enown',{})||{},enBusy=null,enTried=0,enMoreT=0,enWhy='';
 const sym2s=a=>{let z='';for(let i=0;i<a.length;i++)z+=String.fromCharCode(Math.max(-127,Math.min(127,Math.round(a[i]*40)))&255);return btoa(z)},s2sym=z=>{const b=atob(z),o=new Float32Array(b.length);for(let i=0;i<b.length;i++)o[i]=((b.charCodeAt(i)<<24)>>24)/40;return o};
 try{const z=load('cv.ensym',null);if(z&&z.v===2&&z.s){ENSYM={};ENSRC=z.src||{};for(const k in z.s){const a=s2sym(z.s[k]);if(a.length&&a.length%(ESN*ESN)===0)ENSYM[k]=a}}}catch(e){ENSYM=null}
@@ -2143,8 +2151,10 @@ async function picWhy(u){ // a picture the card database lists didn't load: ask 
   let w='';try{const r=await timeout(fetch(proxied(u)),8000,'picture');if(r.ok){const bl=await r.blob();w=`your Worker sent ${bl.type||'no type'}, ${bl.size} bytes, which the browser could not show`}else{let t='';try{t=(await r.text()).replace(/\s+/g,' ').slice(0,90)}catch(e){}w=`your Worker answered ${r.status}${t?' “'+t+'”':''}`}}catch(e){w='your Worker: '+(e&&e.message||e)}
   const d=await new Promise(res=>{const im=new Image(),t=setTimeout(()=>res('gives no answer'),6000);im.onload=()=>{clearTimeout(t);res('loads')};im.onerror=()=>{clearTimeout(t);res('doesn’t load')};im.src=u});
   return `${w}; straight from the card database it ${d}`}
-function energyRefs(force){ // the official pictures of the plain Scarlet & Violet Energies, SVE 001–008 (by card number), and the symbol in the middle of each — fetched once, kept on this device for a month. Your own pictures of them, when you have them, stay the ones shown and matched against; the card database is asked all the same, and what it answered is kept in words (Settings → Energy pictures, and the first line of a Fast-scan log)
+function energyRefs(force){ // the official pictures of the plain Scarlet & Violet Energies, SVE 001–008 (by card number), and the symbol in the middle of each — fetched once, kept on this device for a month. Your own pictures of them, when you have them, stay the ones shown and matched against; what the card database answered is kept in words (the first line of a Fast-scan log)
   if(enBusy)return enBusy;
+  if(!force&&SVE_ORDER.every((t,i)=>ENREF[enKey(t,'sve-'+pad3(i+1))])){enWhy='not needed — your uploaded photos of SVE 001–008 are on this device';enMigrate();enMore();return Promise.resolve()}
+  if(!force&&Date.now()-load('cv.endb.none',0)<7*864e5){if(!enWhy)enWhy='the card database lists SVE 001–008 without a picture (asked within the last week, not asked again yet)';enMigrate();enMore();return Promise.resolve()}
   const have=load('cv.enpic',null),all=()=>SVE_ORDER.every((t,i)=>ENPIC&&ENPIC['sve-'+pad3(i+1)]&&ENSYM&&ENSYM[t]&&symStrong(t));
   if(!force&&((have&&have.v===2&&Date.now()-have.t<30*864e5&&all())||Date.now()-enTried<6e5)){enMigrate();enMore();if(!enWhy)enWhy=`${SVE_ORDER.filter((t,i)=>ENPIC&&ENPIC['sve-'+pad3(i+1)]).length} of 8 official pictures on this device (looked up earlier)`;return Promise.resolve()}enTried=Date.now(); // (not all eight found a moment ago: no need to ask again every time the camera opens)
   enBusy=(async()=>{const t0=Date.now(),p={...(ENPIC||{})},got=[],sy=[],no={},note=(k,id)=>(no[k]=no[k]||[]).push(id);let first='',kept=0,why='';
@@ -2155,7 +2165,8 @@ function energyRefs(force){ // the official pictures of the plain Scarlet & Viol
       const r=symCentre(c);if(!r)note('picture loaded, but no symbol was found in its middle',id);else if(ENSRC[type]==='yours')kept++;else{ENSYM=ENSYM||{};ENSYM[type]=r;ENSRC[type]='official';sy.push(ENERGY[type])}}catch(e){note('error: '+(e&&e.message||e),id)}}
     ENPIC=p;save('cv.enpic',{v:2,t:Date.now(),p});saveSym();enMigrate();enMore();
     enWhy=`asked ${new Date().toLocaleTimeString()}, took ${((Date.now()-t0)/1000).toFixed(1)} s: the card database lists a picture for ${got.length} of the 8 plain Energies (SVE 001–008)${first?' (the first: '+first+')':''}${Object.keys(no).length?' · '+Object.entries(no).map(([k,v])=>`${v.length===8?'all eight':v.join(' ')}: ${k}`).join(' · '):''} · symbols from them: ${sy.join(', ')||'none'}${kept?` · ${kept} loaded fine, your own pictures of them stay in use`:''}`;
-  })().catch(e=>{enWhy='lookup stopped: '+(e&&e.message||e)}).then(()=>{enBusy=null;try{if($('endb'))$('endb').textContent='Card database: '+enWhy}catch(e){}});
+    if(!got.length&&(no['in the card database, but without a picture']||[]).length===8)save('cv.endb.none',Date.now());
+  })().catch(e=>{enWhy='lookup stopped: '+(e&&e.message||e)}).then(()=>{enBusy=null});
   return enBusy}
 function energyCard(en,card,frame,loose,era,byPrint){const L=energyLook(card,frame),byC=energyType(L),S=energySymbol(card,loose),nref=ENSYM?Object.keys(ENSYM).length:0;
   const dk=!!S&&S.type==='darkness',ok=!!S&&S.score>=(dk?.8:.7)+(nref>=8?0:.05)&&S.score-S.next>=(dk?.2:.12); // the symbol is the type when it is a clear match, ahead of the next one. Darkness has to match better than the others: a hand, a glare or anything dark and round over the middle looks a little like it
@@ -2444,7 +2455,10 @@ $('modal').addEventListener('click',e=>{
   if(e.target.id==='exp'){if(NATIVE&&NATIVE.saveText){let ok=false;try{ok=NATIVE.saveText('card-vault-backup-'+today()+'.json',backup())}catch(x){}toast(ok?'Backup saved to your Downloads folder':'Could not save — use Copy backup');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([backup()],{type:'application/json'}));a.download='card-vault-backup-'+today()+'.json';a.click();return}
   if(e.target.id==='cpy'){copyText(backup()).then(()=>toast('Backup copied')).catch(()=>toast('Copy blocked — use Download'));return}
   if(e.target.id==='pasteGo'){restore($('paste').value);return}
-  if(e.target.id==='enClr'){if(e.target.dataset.sure){enRefClear().then(()=>settingsView());return}e.target.dataset.sure=1;e.target.textContent='Tap again to remove them';return}
+  if(e.target.id==='enView')return photosView();
+  if(e.target.id==='pvBtn'){save('cv.pview',load('cv.pview','grid')==='big'?'grid':'big');return photosView()}
+  {const pv=e.target.closest('[data-pv]');if(pv){save('cv.pview','big');photosView();const el=document.getElementById('pv-'+pv.dataset.pv);if(el)el.scrollIntoView({block:'start'});return}} // a photo tapped in the small view: the large view, at that photo
+  if(e.target.id==='enClr'){if(e.target.dataset.sure){enRefClear().then(()=>photosView());return}e.target.dataset.sure=1;e.target.textContent='Tap again to remove them';return}
   if(e.target.id==='sample'){const n=loadSample();close();toast(n?`Added ${n} sample card${n>1?'s':''} — refreshing prices…`:'Sample cards are already in your collection');if(n)refresh(true);return}
   if(e.target.id==='sampleOff'){const n=removeSamples();close();toast(`Removed ${n} sample card${n===1?'':'s'}`);return}
   if(e.target.id==='eraseAll'){const b=e.target;
@@ -2500,7 +2514,7 @@ enLoaded=enDB.get('refs').then(v=>{if(v&&typeof v==='object'&&Object.keys(v).len
     const r=await fetch('energy-pictures.json',{cache:'no-store'});if(!r.ok)return;const j=await r.json();if(!j||!j.cardVaultEnergyPack||!Array.isArray(j.cards))return;const sig=String(j.id||'')+':'+j.cards.length;
     if(load('cv.enref.pack','')===sig&&j.cards.every(c=>c&&ENREF[enKey(c.type,c.pr)]))return;await enImport(j);save('cv.enref.pack',sig);enPackNew=true}catch(e){}});
 enLoaded.then(()=>{if(enPackNew)enCloudPush().catch(()=>{})});
-setTimeout(()=>{enLoaded.catch(()=>{}).then(()=>energyRefs())},4000); // Energies saved with your own photo get their official picture
+setTimeout(()=>{enLoaded.catch(()=>{}).then(()=>{if(cards.some(c=>c.energy)||tray.some(t=>t.energy))energyRefs()})},4000); // Energies saved with your own photo get their official picture
 $('ver').textContent=VERSION+(NATIVE?' · app'+(NATIVE.version?' '+NATIVE.version():''):'');
 setTab(load('cv.tab','home'));
 renderAll();
