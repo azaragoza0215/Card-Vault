@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.38</small>
+        <small class="ver" id="ver">v0.0.39</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -259,7 +259,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.38'; // bump on every change
+const VERSION='v0.0.39'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1527,7 +1527,7 @@ function idxConfirm(list,r){ // the picture suggests a few cards; the name or nu
     if(ids.length===1||byName[1].d-byName[0].d>=12)return {c:byName[0].c};
     return {opts:byName.slice(0,6).map(x=>x.c),name:byName[0].c.name}}
   return {}}
-const fastLog=[];function flog(m){fastLog.push(new Date().toTimeString().slice(0,8)+' '+m);if(fastLog.length>80)fastLog.shift()}
+const fastLog=[];function flog(m){fastLog.push(new Date().toTimeString().slice(0,8)+' '+m);if(fastLog.length>400)fastLog.shift()}
 /* ---------- Building the index for whole series ---------- */
 async function indexView(){
   await idxReady;
@@ -1698,8 +1698,8 @@ async function preRead(){ // read the sharpest unread backup while you're still 
         const late=Date.now()-fastLastAt>900,isEn=/^energy:/.test(fastLast||''),mv=woke?` · motion ${wakeN}/${Math.round(wakeMax)} · ${Date.now()-wakeAt} ms after it settled`:'';
         const again=woke&&idleA&&late&&d>=SAME_SHIFT&&d<=SAME_MAX&&!!fastLast&&!/^pick:/.test(fastLast); // the same picture, sitting only a little differently than the card that was added: another copy of it landed on top (a card you pick up and put back sits much more differently)
         if(d>(woke?30:55)){flog(`new card on top (${woke?'something moved over the stack · ':''}the picture there changed, d${Math.round(d)}${mv})`);fastCovered=again?'copy':woke&&late&&wakeCover?'energy':'';wakeAt=0;newCard(true);cardAt=Date.now();bgFrames=[f]} // fastCovered: if this reads as the very same card again — 'copy': count it for any card · 'energy': count it for an Energy (another Energy of that type, whatever its picture)
-        else if(again&&!isEn){flog(`the top card sits a little differently (d${Math.round(d)}${mv}) — another copy? reading it to make sure`);fastCovered='copy';wakeAt=0;newCard(true);cardAt=Date.now();bgFrames=[f]}
-        else{if(woke){wakeAt=0;if(idleA&&isEn&&again){bumpSame(`it sits a little differently after a card slid in, d${Math.round(d)}${mv}`);fastLastFp=nfp}else flog(`something moved, same card on top (d${Math.round(d)}${mv})`)}
+        else if(again){flog(`the top card sits a little differently (d${Math.round(d)}${mv}) — another copy? reading it to make sure`);fastCovered='copy';wakeAt=0;newCard(true);cardAt=Date.now();bgFrames=[f]}
+        else{if(woke){wakeAt=0;flog(`something moved, same card on top (d${Math.round(d)}${mv})`)}
           if(idleA){if(snapQ)snapQ.t=Date.now();drop();return}f.res={};return}}
       else if(idleA){drop();return}}
     if(fastMode&&!cardAt)cardAt=Date.now();
@@ -1783,7 +1783,8 @@ async function fastCheck(){ // two quick reads that agree → tray; still unsure
 function fastAccept(c,fp,canvas,fromRead){if(!fastMode)return;
   if(c&&!c.energy&&canvas&&/^(sve|mee)-/i.test(c.id||'')&&/energy$/i.test(c.name||'')){flog(`${c.name} ${c.id}: a basic Energy — counted with the Energies; which type is decided by the symbol on the card, not by the picture match`); // the plain Energies all share one layout, so a picture match can land on the wrong type
     c=energyCard(fromRead?{n:parseInt(c.localId)||0,set:c.id.split('-')[0].toLowerCase(),basic:true}:{n:0},canvas,null,false);fromRead=false} // (a picture match says neither the type nor the printing: the card's own border and symbol do)
-  if(fastLast===c.id){if((fastCovered==='copy'||(fastCovered==='energy'&&c.energy))&&Date.now()-fastLastAt>900)bumpSame(fastCovered==='copy'?'another copy landed on top':'read again after a card slid in');else flog(`same ${c.energy?'Energy':'card'} read again, not counted (${fastCovered?'too soon after it was added':'it looks moved, not like a second copy dropped on top'})`);cardAt=0; // the same card counts again only when something was seen moving over the stack first (a flickering outline alone is not a new card)
+  if(fastLast===c.id){const clear=!c.energy||c.sure!==false; // an Energy counts a second time only when this read shows its symbol clearly (a half-read of the card dropped on it must not)
+    if((fastCovered==='copy'||(fastCovered==='energy'&&c.energy))&&Date.now()-fastLastAt>900&&clear)bumpSame(fastCovered==='copy'?'another copy landed on top':'read again after a card slid in');else flog(`same ${c.energy?'Energy':'card'} read again, not counted (${!clear&&fastCovered?'its symbol was not clear enough on this read to count it a second time':fastCovered?'too soon after it was added':'it looks moved, not like a second copy dropped on top'})`);cardAt=0; // the same card counts again only when something was seen moving over the stack first (a flickering outline alone is not a new card)
     fastCovered='';fastClear=false;fastLastFp=readFp||fp||fastLastFp;fastLastNQ=readNQ||fastLastNQ;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;coverN=0;settleN=0;return}
   fastCovered='';fastLast=c.id;fastLastAt=Date.now();fastLastFp=readFp||fp||null;fastLastNQ=readNQ;fastClear=false;fastPhotoTried=true;bgFrames=[];seen=null;waitRef=readThumb||null;waitQ=readQ||null;prevR=null;coverN=0;settleN=0;{const dd=idxDist(fp,c);flog(`ADDED ${c.name} · ${c.setName} #${c.localId}${dd==null?'':' · its official picture: d'+Math.round(dd)}${cardAt?` · ${((Date.now()-cardAt)/1000).toFixed(1)} s after it was noticed`:''}`);cardAt=0}
   const sure=fromRead&&c._strong;delete c._strong;
@@ -1982,6 +1983,14 @@ function basicEnergy(raw){ // a basic Energy card's text is the word ENERGY (or 
   if(words.length>(/energy/i.test(t)&&(mark||nCR>=2||/\bbasic\b/i.test(t))?6:3))return null; // more other words than a basic Energy has (a few stray ones are allowed when the rest is plainly an Energy)
   const m=t.match(/\b(SVE|MEE)\s*[A-Za-z]{0,2}\s*0*(\d{1,3})\b/i),y=t.match(/(20[0-3]\d)\s*(?:pok|p0k|nint)/i)||t.match(/[©@]\s?(20[0-3]\d)\b/);
   return {n:m?+m[2]:null,set:m?m[1].toLowerCase():/\bSVE/i.test(t)?'sve':/\bMEE/i.test(t)?'mee':null,basic:/\bbas[il1]c\b/i.test(t),year:y?+y[1]:null}} // set mark + number (Scarlet & Violet on), the word "Basic" (printed on the card since Scarlet & Violet), the © year
+function fastEnergy(raw,P,ln,mixed){ // Fast scan: is what was read a basic Energy? Yes when its own title was read — a short line that is just ENERGY / "Basic … Energy", at the top of the outlined card — or its set mark; with nothing but the © line read, only when the big symbol in the middle is a clear match.
+  // A Pokémon or Trainer card caught half-read as it lands on the stack (only its © line, or the word "Energy" inside its text) is not one — that is what counted an Energy a second time when the next card was dropped on it.
+  const en=basicEnergy(raw);if(!en)return null;if(en.set)return en;
+  const isT=t=>{t=(t||'').trim();return t.length<=32&&!/\d/.test(t)&&t.split(/\s+/).length<=4&&/(^|[^a-z])[a-z]?ener[a-z]{0,3}([^a-z]|$)/i.test(t)&&!/card|attach|discard|search|deck|from|your|this|each|pok|hand/i.test(t)};
+  const L=(ln||[]).filter(l=>l&&l.t),boxed=L.some(l=>l.y0!=null),title=L.length?L.some(l=>isT(l.t)&&(mixed||P.loose||!boxed||l.y0==null||(l.y0+l.y1)/2<=.22)):/(^|[^a-z])[a-z]?ener[a-z]{0,3}([^a-z]|$)/i.test(raw||'');
+  if(title)return en;
+  const S=energySymbol(P.canvas,P.loose);if(S&&S.score>=.75&&S.score-S.next>=.15)return en;
+  flog(`not taken as an Energy: its title was not read${L.some(l=>isT(l.t))?' at the top of this card':''}, and the middle of the card is no clear Energy symbol (${S?ENERGY[S.type]+' '+S.score.toFixed(2)+', next '+S.next.toFixed(2):'no symbol known yet'})`);return null}
 function enTight(card,lines,warp){ // the outline was a guess and the picture shows more than the card: an Energy's own print says where it is — the word ENERGY sits in its top bar, the © line runs along its bottom edge → the card alone, or null
   try{const CRg=/pok.?.?m|nint|tendo|creat|frea|game/gi,L=(lines||[]).filter(l=>l&&l.t&&l.y0!=null);if(L.length<2)return null;
     const top=L.filter(l=>/ener|bas[il1]c/i.test(l.t)).sort((a,b)=>a.y0-b.y0)[0],cr=L.filter(l=>(l.t.match(CRg)||[]).length>=2).sort((a,b)=>b.y0-a.y0)[0];if(!top||!cr)return null;
@@ -2035,6 +2044,7 @@ function enPrint(type,pr){ // a printing of a basic Energy → its name, the set
   if(pr==='yb')return {name:T+' Energy (Unnumbered)',set:'Yellow border · year not read',number:''};
   if(pr==='sv')return {name:'Basic '+T+' Energy',set:'Scarlet & Violet series · number not read',number:''};
   return {name:'Basic '+T+' Energy',set:'Basic Energy',number:''}}
+function enYearNear(type,y){const c=Object.values(ENREF).filter(r=>r.type===type&&/^(swsh|sm|old)-\d{4}$/.test(r.pr)&&[0,1,2,3].filter(i=>r.pr.slice(-4)[i]!==String(y)[i]).length===1);return c.length===1?c[0]:null} // your one photo of this type whose © year differs from the year read by a single digit (2020 read off a 2022 card)
 function enHave(type,test){const s=new Set();for(const x of [...tray,...cards])if(x.energy&&(!type||x.energy===type)&&x.pr&&test(x.pr))s.add(x.pr);return s.size===1?[...s][0]:null} // the one printing of this type you already have that fits, if there is exactly one
 function enBorder(card){ // what the flattened picture itself shows of the printing → {name: the white name bar under the top bar (Scarlet & Violet on), yel: a yellow frame (Sword & Shield and older), old: coloured artwork right under the top bar (where Scarlet & Violet has the name) together with some yellow at an edge}
   // Colours are judged next to the card's own silver/white, so a warm lamp doesn't turn grey into yellow. The outline may be a little tight, wide or shifted and the card may lie on other cards, so nothing is looked for at a fixed spot:
@@ -2132,6 +2142,7 @@ function energySymbol(card,loose){ // the big symbol in the middle of the card �
     return symSearch(G,GW,GW,stepsOf(GW/2-.08*u,GW/2+.08*u,.02*u),stepsOf(GW/2-.08*u,GW/2+.08*u,.02*u),[.2,.23,.26,.3,.34,.38,.42].map(v=>v*u))}catch(e){return null}}
 function enMigrate(){ // Energies already in the tray or the vault: the label and the picture of their printing (your reference picture first, then the card database's, else what they have)
   let a=false,b=false;const fix=(x,vault)=>{if(!x.energy)return false;let ch=false;
+    {const m=/^(swsh|sm|old)-(\d{4})$/.exec(x.pr||'');if(m&&!ENREF[enKey(x.energy,x.pr)]){const nr=enYearNear(x.energy,m[2]);if(nr){x.pr=nr.pr;x.id='energy:'+x.energy+':'+x.pr;ch=true}}} // filed under a year that was a one-digit misread of your photo's year
     if(x.pr==='yb'||x.pr==='sv'){const fam=x.pr==='sv'?/^(sve|mee)-\d{3}$/:/^(swsh|sm|old)-\d{4}$/,c=Object.values(ENREF).filter(r=>r.type===x.energy&&fam.test(r.pr));if(c.length===1){x.pr=c[0].pr;x.id='energy:'+x.energy+':'+x.pr;ch=true}} // (the same call a new scan of that card gets)
     if(x.pr){const P=enPrint(x.energy,x.pr);if(x.name!==P.name||(x.set||'')!==P.set||(x.number||'')!==P.number){x.name=P.name;x.set=P.set;x.number=P.number;ch=true}
       const pic=P.ref?{img:P.ref.img,big:''}:/^(sve|mee)-\d{3}$/.test(x.pr)&&ENPIC&&ENPIC[x.pr]||null;if(pic&&x.img!==pic.img){x.img=pic.img;if(vault)x.imgLarge=pic.big||pic.img;ch=true}}
@@ -2182,7 +2193,9 @@ function energyCard(en,card,frame,loose,era,byPrint){const L=energyLook(card,fra
   // which design: what the border and the print say, and which of your pictures of this type it looks more like — the two together
   const sv=inFam('sv')[0],yl=inFam('y')[0],gap=sv&&yl?sv.s-yl.s:0,vote=(fam?3:border==='y'?-1.5:0)+(!fam&&!en.basic&&en.year&&en.year<2023?-2:0)+Math.sign(gap)*Math.min(2,Math.abs(gap)*15),side=RR.length?(vote>=.4?'sv':vote<=-.4?'y':sv&&!yl?'sv':yl&&!sv?'y':null):null;
   if(idx>=0&&inSet){pr=fam+'-'+pad3(Math.floor((en.n-1)/8)*8+idx+1);how=`printed ${fam.toUpperCase()} ${pad3(en.n)}${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
-  else if(!en.basic&&!fam&&en.year&&en.year<2023&&!loose){const y=en.year;pr=(y>=2020?'swsh':y>=2017?'sm':'old')+'-'+y;how=`© ${y}, no number${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
+  else if(!en.basic&&!fam&&en.year&&en.year<2023&&!loose){const y=en.year;pr=(y>=2020?'swsh':y>=2017?'sm':'old')+'-'+y;const nr=ENREF[enKey(type,pr)]?null:enYearNear(type,y);
+    if(nr){pr=nr.pr;how=`© read as ${y}, one digit off the ${nr.pr.slice(-4)} of your photo of this type — the small print misreads like that, so it is that printing`}
+    else how=`© ${y}, no number${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
   else if(side){const c=inFam(side);
     if(c.length){pr=c[0].x.pr;how=`${c[0].s>=.65?'matched to your picture':'taken as your photo of this type with this border (a weak likeness — shadow, blur or glare — and no year or number was read that says it is another printing)'}: ${refTxt(c[0])}${RR.length>1?' (the other design: '+RR.filter(o=>o!==c[0]).map(o=>o.s.toFixed(2)).join(', ')+')':''}${fam?' · “Basic” / set mark read':border==='y'?' · yellow border':border==='g'?' · grey border':''}`}
     else{pr=side==='sv'?'sv':'yb';how=`a new printing — you have no photo of this type with a ${side==='sv'?'grey':'yellow'} border: your own photo until you add one`}}
@@ -2200,7 +2213,7 @@ function energyCard(en,card,frame,loose,era,byPrint){const L=energyLook(card,fra
   if(!img){img=ENOWN[id]||'';if(!loose&&(!img||(ENOWN['~'+id]&&!byPrint&&border))){const t=document.createElement('canvas');t.width=260;t.height=Math.round(260*card.height/card.width);t.getContext('2d').drawImage(card,0,0,t.width,t.height);img=t.toDataURL('image/jpeg',.78); // no official picture of this printing (yet): your own photo of it — the first good one, and a cleanly outlined one replaces one that was placed by the print
       if(Object.keys(ENOWN).length<80){ENOWN[id]=img;if(byPrint)ENOWN['~'+id]=1;else delete ENOWN['~'+id];try{save('cv.enown',ENOWN)}catch(e){}}}
     if(!img)flog(`no picture kept for this one: its outline was a guess${loose?' and its print didn’t place it':''} — the next clean scan of this printing fills it in`)}
-  return {id,energy:type,pr,name:P.name,setName:P.set,localId:P.number,setTotal:0,img,sym}}
+  return {id,energy:type,pr,name:P.name,setName:P.set,localId:P.number,setTotal:0,img,sym,sure:nref>=8?ok:true}}
 function trayFlash(html){const f=$('flash');f.innerHTML=html;f.classList.add('show');clearTimeout(f._t);f._t=setTimeout(()=>f.classList.remove('show'),1300)}
 function trayBeep(){try{navigator.vibrate?.(60)}catch(e){}
   try{const a=window._ac||(window._ac=new (window.AudioContext||window.webkitAudioContext)()),o=a.createOscillator(),g=a.createGain();o.frequency.value=1320;g.gain.value=.08;o.connect(g).connect(a.destination);o.start();o.stop(a.currentTime+.08)}catch(e){}}
@@ -2228,10 +2241,12 @@ async function fastNativeRead(f,w,dict,alive,stage){ // the app: only the phone'
     try{const q=f.P.nq,N=(u,v)=>({x:q[0].x+u*(q[1].x-q[0].x)+v*(q[3].x-q[0].x),y:q[0].y+u*(q[1].y-q[0].y)+v*(q[3].y-q[0].y)}),b=r.box,nq=[N(b.x0,b.y0),N(b.x1,b.y0),N(b.x1,b.y1),N(b.x0,b.y1)],fp=cardFp(await flatWith(f.blob,nq));
       if(!alive()||!fastMode)return null;readNQ=fastReadNQ=nq;readFp=fastReadFp=fp;f.fp=fp}catch(e){}}
   if(!f.pre)flog(`frame read (${Date.now()-t0} ms): ${txt(r)}`);f.pre=null;show(r);
-  const enCard=(en,P,rr)=>{const tc=P.loose?enTight(P.canvas,rr&&rr.ln):null;if(tc)flog('outline was a guess — the card is placed by its own print (the word ENERGY at its top, the © line at its bottom)');return energyCard(en,tc||P.canvas,P.frame,tc?false:P.loose,tc?null:P.era,!!tc)};
-  let en0=!r.num&&basicEnergy(r.raw)||null;
-  if(en0){if(!f.P.loose||fastPhotoTried||enTight(f.P.canvas,r.ln)){seen=null;return {c:enCard(en0,f.P,r)}}
-    flog('an Energy — its outline was a guess and the print read off this frame doesn’t place it: one sharp photo')}
+  const enCard=(en,P,rr)=>{const tc=P.loose?enTight(P.canvas,rr&&rr.ln):null;if(tc)flog('outline was a guess — the card is placed by its own print (the word ENERGY at its top, the © line at its bottom)');
+    if(P.loose&&ENSYM&&Object.keys(ENSYM).length>=8){const S=energySymbol(tc||P.canvas,!tc);if(!S||S.score<.6){flog(`not counted as an Energy: the outline was a guess, and the middle of that spot is no Energy symbol (${S?S.score.toFixed(2):'none found'})`);return null}} // (a card half over another one can show the ENERGY bar of the card beneath it)
+    return energyCard(en,tc||P.canvas,P.frame,tc?false:P.loose,tc?null:P.era,!!tc)};
+  let en0=!r.num&&fastEnergy(r.raw,f.P,r.ln)||null;
+  if(en0){if(!f.P.loose||fastPhotoTried||enTight(f.P.canvas,r.ln)){const k=enCard(en0,f.P,r);if(k){seen=null;return {c:k}}}
+    else flog('an Energy — its outline was a guess and the print read off this frame doesn’t place it: one sharp photo')}
   if(r.name&&r.num){fastNote='Looking it up…';stage('looking it up');c=await fastResolve(r);if(!alive()||!fastMode)return null;if(c)return {c}}
   if(fastPhotoTried)return (r.name||r.num)&&!(r.name&&r.num)?(c=await fastResolve(r),c?{c}:null):null;
   const moved=()=>readThumb&&readQ&&Date.now()-readNowAt<600?readNow>14:null; // is the card this read started on still at its spot? (null = can't tell right now)
@@ -2246,7 +2261,8 @@ async function fastNativeRead(f,w,dict,alive,stage){ // the app: only the phone'
     const r2=bad?{num:null,name:null,raw:''}:await readCard(P.canvas,w,dict,()=>{},{num:true,name:true},{...nt,careful:true,loose:P.loose,hi:zoomer(P)});if(!alive()||!fastMode)return null; // the set number gets enlarged close-ups cut from the photo itself
     if(!bad)flog(`sharp photo read (${Date.now()-t1} ms · photo ${sh.size}${P.trust===false?' · '+P.why:''}): ${txt(r2)}`);
     if(!bad&&!r2.num&&(r2.name||r.name))flog(`no set number read — close-ups of its corner say: “${(r2.looks||'').replace(/\s+/g,' ').trim().slice(-120)||'nothing'}”`);
-    {const en=!r2.num&&!r.num&&(basicEnergy(r2.raw)||basicEnergy(r.raw)||basicEnergy((r2.raw||'')+' '+(r.raw||'')));if(en){seen=null;if(bad)return {c:enCard(en,f.P,r)};if(!P.era&&f.P.era&&!P.loose)P.era=f.P.era;return {c:enCard(en,P,r2),fp:pfp,canvas:P.canvas}}}
+    {const en=!r2.num&&!r.num&&(fastEnergy(r2.raw,P,r2.ln)||fastEnergy(r.raw,f.P,r.ln)||fastEnergy((r2.raw||'')+' '+(r.raw||''),P,[...(r2.ln||[]),...(r.ln||[])],true));
+      if(en){if(!bad&&!P.era&&f.P.era&&!P.loose)P.era=f.P.era;const k=bad?enCard(en,f.P,r):enCard(en,P,r2);if(k){seen=null;return bad?{c:k}:{c:k,fp:pfp,canvas:P.canvas}}}}
     if(!r2.num&&!r2.name&&!r.num&&!r.name)flog(`text seen: “${((r2.raw||'')+' '+(r.raw||'')).replace(/\s+/g,' ').trim().slice(0,90)}”`);
     if(r2.num||r2.name){r={...r,num:r2.num||r.num,name:r2.name||r.name};fp=pfp;canvas=P.canvas;show(r)}} // the photo is the sharper look: its reading wins
   else flog('no sharp photo from this camera — going by the video frame');
