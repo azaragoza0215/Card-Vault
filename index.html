@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.39</small>
+        <small class="ver" id="ver">v0.0.40</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -259,7 +259,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.39'; // bump on every change
+const VERSION='v0.0.40'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -2044,7 +2044,6 @@ function enPrint(type,pr){ // a printing of a basic Energy → its name, the set
   if(pr==='yb')return {name:T+' Energy (Unnumbered)',set:'Yellow border · year not read',number:''};
   if(pr==='sv')return {name:'Basic '+T+' Energy',set:'Scarlet & Violet series · number not read',number:''};
   return {name:'Basic '+T+' Energy',set:'Basic Energy',number:''}}
-function enYearNear(type,y){const c=Object.values(ENREF).filter(r=>r.type===type&&/^(swsh|sm|old)-\d{4}$/.test(r.pr)&&[0,1,2,3].filter(i=>r.pr.slice(-4)[i]!==String(y)[i]).length===1);return c.length===1?c[0]:null} // your one photo of this type whose © year differs from the year read by a single digit (2020 read off a 2022 card)
 function enHave(type,test){const s=new Set();for(const x of [...tray,...cards])if(x.energy&&(!type||x.energy===type)&&x.pr&&test(x.pr))s.add(x.pr);return s.size===1?[...s][0]:null} // the one printing of this type you already have that fits, if there is exactly one
 function enBorder(card){ // what the flattened picture itself shows of the printing → {name: the white name bar under the top bar (Scarlet & Violet on), yel: a yellow frame (Sword & Shield and older), old: coloured artwork right under the top bar (where Scarlet & Violet has the name) together with some yellow at an edge}
   // Colours are judged next to the card's own silver/white, so a warm lamp doesn't turn grey into yellow. The outline may be a little tight, wide or shifted and the card may lie on other cards, so nothing is looked for at a fixed spot:
@@ -2142,11 +2141,11 @@ function energySymbol(card,loose){ // the big symbol in the middle of the card �
     return symSearch(G,GW,GW,stepsOf(GW/2-.08*u,GW/2+.08*u,.02*u),stepsOf(GW/2-.08*u,GW/2+.08*u,.02*u),[.2,.23,.26,.3,.34,.38,.42].map(v=>v*u))}catch(e){return null}}
 function enMigrate(){ // Energies already in the tray or the vault: the label and the picture of their printing (your reference picture first, then the card database's, else what they have)
   let a=false,b=false;const fix=(x,vault)=>{if(!x.energy)return false;let ch=false;
-    {const m=/^(swsh|sm|old)-(\d{4})$/.exec(x.pr||'');if(m&&!ENREF[enKey(x.energy,x.pr)]){const nr=enYearNear(x.energy,m[2]);if(nr){x.pr=nr.pr;x.id='energy:'+x.energy+':'+x.pr;ch=true}}} // filed under a year that was a one-digit misread of your photo's year
     if(x.pr==='yb'||x.pr==='sv'){const fam=x.pr==='sv'?/^(sve|mee)-\d{3}$/:/^(swsh|sm|old)-\d{4}$/,c=Object.values(ENREF).filter(r=>r.type===x.energy&&fam.test(r.pr));if(c.length===1){x.pr=c[0].pr;x.id='energy:'+x.energy+':'+x.pr;ch=true}} // (the same call a new scan of that card gets)
     if(x.pr){const P=enPrint(x.energy,x.pr);if(x.name!==P.name||(x.set||'')!==P.set||(x.number||'')!==P.number){x.name=P.name;x.set=P.set;x.number=P.number;ch=true}
       const pic=P.ref?{img:P.ref.img,big:''}:/^(sve|mee)-\d{3}$/.test(x.pr)&&ENPIC&&ENPIC[x.pr]||null;if(pic&&x.img!==pic.img){x.img=pic.img;if(vault)x.imgLarge=pic.big||pic.img;ch=true}}
-    else if(/^https?:/.test(x.img||'')){ // counted before printings were told apart; v0.0.29 gave these a picture found by name, which is a rare gold print. Now: the plain Scarlet & Violet picture, or none
+    if(x.pr&&!x.img&&!ENREF[enKey(x.energy,x.pr)]&&ENOWN[x.id]){x.img=ENOWN[x.id];if(vault)x.imgLarge=x.img;ch=true}
+    else if(!x.pr&&/^https?:/.test(x.img||'')){ // counted before printings were told apart; v0.0.29 gave these a picture found by name, which is a rare gold print. Now: the plain Scarlet & Violet picture, or none
       const i=SVE_ORDER.indexOf(x.energy),k=i>=0?'sve-'+pad3(i+1):'',R=ENREF[enKey(x.energy,k)],pl=R?{img:R.img,big:R.img}:i>=0&&ENPIC&&ENPIC[k],want=pl?pl.img:'';if(x.img!==want){x.img=want;if(vault)x.imgLarge=pl?pl.big:'';ch=true}}
     return ch};
   for(const x of tray)if(fix(x,false))a=true;for(const x of cards)if(fix(x,true))b=true;
@@ -2193,9 +2192,7 @@ function energyCard(en,card,frame,loose,era,byPrint){const L=energyLook(card,fra
   // which design: what the border and the print say, and which of your pictures of this type it looks more like — the two together
   const sv=inFam('sv')[0],yl=inFam('y')[0],gap=sv&&yl?sv.s-yl.s:0,vote=(fam?3:border==='y'?-1.5:0)+(!fam&&!en.basic&&en.year&&en.year<2023?-2:0)+Math.sign(gap)*Math.min(2,Math.abs(gap)*15),side=RR.length?(vote>=.4?'sv':vote<=-.4?'y':sv&&!yl?'sv':yl&&!sv?'y':null):null;
   if(idx>=0&&inSet){pr=fam+'-'+pad3(Math.floor((en.n-1)/8)*8+idx+1);how=`printed ${fam.toUpperCase()} ${pad3(en.n)}${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
-  else if(!en.basic&&!fam&&en.year&&en.year<2023&&!loose){const y=en.year;pr=(y>=2020?'swsh':y>=2017?'sm':'old')+'-'+y;const nr=ENREF[enKey(type,pr)]?null:enYearNear(type,y);
-    if(nr){pr=nr.pr;how=`© read as ${y}, one digit off the ${nr.pr.slice(-4)} of your photo of this type — the small print misreads like that, so it is that printing`}
-    else how=`© ${y}, no number${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing':''}`}
+  else if(!en.basic&&!fam&&en.year&&en.year<2023&&!loose){const y=en.year;pr=(y>=2020?'swsh':y>=2017?'sm':'old')+'-'+y;how=`© ${y}, no number${ENREF[enKey(type,pr)]?' · one of your pictures':RR.length?' · not among your pictures: a new printing (another year is another pack, with its own pattern)':''}`}
   else if(side){const c=inFam(side);
     if(c.length){pr=c[0].x.pr;how=`${c[0].s>=.65?'matched to your picture':'taken as your photo of this type with this border (a weak likeness — shadow, blur or glare — and no year or number was read that says it is another printing)'}: ${refTxt(c[0])}${RR.length>1?' (the other design: '+RR.filter(o=>o!==c[0]).map(o=>o.s.toFixed(2)).join(', ')+')':''}${fam?' · “Basic” / set mark read':border==='y'?' · yellow border':border==='g'?' · grey border':''}`}
     else{pr=side==='sv'?'sv':'yb';how=`a new printing — you have no photo of this type with a ${side==='sv'?'grey':'yellow'} border: your own photo until you add one`}}
