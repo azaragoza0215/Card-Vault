@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.46</small>
+        <small class="ver" id="ver">v0.0.47</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -87,6 +87,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 <section class="wrap" id="soonView">
   <div class="empty" style="padding-top:60px"><b>Coming soon</b>Something new is on the way.</div>
 </section>
+<section class="wrap" id="albView"></section>
 
 <style>
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 12px}
@@ -104,8 +105,36 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
 .empty{text-align:center;padding:40px 16px;color:var(--mute)}
 .empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
 .credit{font-size:13px;color:var(--mute);margin:12px 2px 0}.credit a,.prices a{color:inherit}
-.homeOnly{}body[data-tab="vault"] .homeOnly,body[data-tab^="soon"] .homeOnly{display:none}
+.homeOnly{}body[data-tab="vault"] .homeOnly,body[data-tab^="soon"] .homeOnly,body[data-tab="albums"] .homeOnly{display:none}
 body:not([data-tab="vault"]) #vaultView{display:none}body:not([data-tab^="soon"]) #soonView{display:none}
+body:not([data-tab="albums"]) #albView{display:none}body[data-tab="albums"] .hero{display:none}
+#albView{padding-top:calc(18px + env(safe-area-inset-top))}
+.ahead h2{margin:0;font-size:28px;font-weight:800}.ahead p{margin:4px 0 14px;font-size:14px}
+.aser{margin:20px 0 10px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}.ahead+.aser{margin-top:0}
+.agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.abook{display:flex;height:160px;min-height:0;padding:0;border:0;border-radius:6px 14px 14px 6px;overflow:hidden;color:#fff;text-align:start;font-weight:400;box-shadow:0 6px 16px rgba(0,0,0,.25)}
+.abook .sp{flex:none;width:16px;background:rgba(0,0,0,.28);display:flex;flex-direction:column;justify-content:space-around;align-items:center;padding:22px 0}.abook .sp i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.55)}
+.abook .ab{flex:1;min-width:0;padding:12px;display:flex;flex-direction:column;gap:4px}
+.abook small{font-size:11px;font-weight:700;letter-spacing:.08em;color:rgba(255,255,255,.8)}.abook b{font-size:17px;font-weight:800;line-height:1.15;overflow-wrap:anywhere}.abook em{margin-top:auto;font-style:normal;font-size:13px;font-weight:700}
+.abar{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.abar>span{display:block;height:100%;background:var(--gold)}.abook .abar{background:rgba(255,255,255,.25)}
+.atop{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.atop .ic{flex:none;width:44px;height:44px;padding:0;background:var(--card);border:1px solid var(--line);color:var(--ink);display:grid;place-items:center}
+.atop .at{flex:1;min-width:0}.atop h2{margin:0;font-size:20px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.atop .at span{font-size:13px;color:var(--mute)}
+.atop .sw{flex:none;padding:0 12px;background:var(--card);border:1px solid var(--line);color:var(--ink);font-size:13px;font-weight:700;white-space:nowrap}
+.binder{display:flex;margin:12px auto 0;background:var(--card);border:1px solid var(--line);border-radius:6px 16px 16px 6px;touch-action:pan-y;overflow:hidden}
+.binder .rings{flex:none;width:22px;border-right:1px solid var(--line);display:flex;flex-direction:column;justify-content:space-around;align-items:center;padding:44px 0}.binder .rings i{width:10px;height:10px;border-radius:50%;background:var(--bg);border:1px solid var(--line)}
+.pockets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px}.binder .pockets{flex:1;min-width:0;padding:14px 12px}
+.pockets.four{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 8px;margin-top:12px}
+.pkc{display:flex;flex-direction:column;gap:4px;align-items:center;min-width:0}.pkc small{min-height:14px;font-size:11px;font-weight:600;line-height:14px;color:var(--mute)}
+.pk{width:100%;aspect-ratio:63/88;box-sizing:border-box;border-radius:7px;min-height:0;padding:0}
+.pk.own{display:block;border:0;background:var(--line);overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,.3)}.pk.own img,.pk.own .ph{width:100%;height:100%;object-fit:cover;display:block}
+.pk.own span{display:grid;place-items:center;height:100%;padding:4px;font-size:11px;font-weight:700;color:var(--ink);text-align:center;overflow-wrap:anywhere}
+.pk.miss{background:var(--line);border:1px dashed var(--mute);display:grid;place-items:center;font-size:34px;font-weight:800;color:var(--mute)}.four .pk.miss{font-size:28px}.pk.none{border:1px solid var(--line)}
+.apager{display:flex;align-items:center;gap:10px;margin-top:12px}.apager button{flex:none;width:92px;min-height:46px;padding:0;background:var(--card);border:1px solid var(--line);color:var(--ink);font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:4px}.apager button[disabled]{opacity:.4}
+.apager div{flex:1;min-width:0;text-align:center}.apager b{display:block;font-size:15px}.apager small{font-size:12px;color:var(--mute)}
+.ahint{margin:10px 0 0;font-size:12px;text-align:center;color:var(--mute)}
+.aseg{display:flex;gap:8px;margin-top:12px}.aseg button{flex:1 1 0;min-width:0;padding:0 6px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:14px;font-weight:700}.aseg button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}.aseg i{font-style:normal;font-weight:600;opacity:.75}
+@media (prefers-reduced-motion:no-preference){.pockets.fwd{animation:pgf .18s ease-out}.pockets.back{animation:pgb .18s ease-out}}@keyframes pgf{from{transform:translateX(16px);opacity:.4}}@keyframes pgb{from{transform:translateX(-16px);opacity:.4}}
 body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 body:not([data-tab="home"]) .hero{padding-bottom:16px}
 .vhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;flex-wrap:wrap}.vhead h2{margin:0;font-size:22px}
@@ -159,8 +188,8 @@ body:not([data-tab="home"]) .hero{padding-bottom:16px}
   <button type="button" data-tab="home" id="navHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Home</button>
   <button type="button" data-tab="vault" id="navVault"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="7" y="3" width="12" height="16" rx="2"/><path d="M5 6v13a2 2 0 0 0 2 2h9"/></svg>Card Vault</button>
   <button type="button" class="camb" id="navCam" aria-label="Scan cards"><span class="c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>Scan</button>
+  <button type="button" data-tab="albums" id="navAlb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M9 4v16"/></svg>Albums</button>
   <button type="button" data-tab="soon" id="navSoon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>Coming soon</button>
-  <button type="button" data-tab="soon2" id="navSoon2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>Coming soon</button>
 </nav>
 
 <style>
@@ -268,7 +297,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.46'; // bump on every change
+const VERSION='v0.0.47'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -360,15 +389,56 @@ function renderChart(){
   <text x="${W-P.r}" y="11" font-size="12" fill="currentColor" opacity=".6" text-anchor="end">high ${money(mx)}</text>`;
   const ch=lp.v-pts[0].v;$('chartTitle').textContent=`Value over time · ${ch>=0?'+':'−'}${money(Math.abs(ch))} this ${range==='All'?'period':range}`;
 }
-function renderAll(){renderHead();renderList();renderChart();renderHome();fixPics()}
+function renderAll(){renderHead();renderList();renderChart();renderHome();if(document.body.dataset.tab==='albums')albDraw();fixPics()}
 function tileHTML(c){return `<button type="button" class="tile" data-u="${esc(c.uid)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<div class="ph" data-nopic="${esc(c.uid)}"></div>`}<b>${esc(c.name)}</b><span class="pv">${c.energy?'×'+(c.qty||1):money(cval(c))}</span></button>`}
 function renderHome(){
   const none='<div class="none">No cards yet — tap the camera below to scan.</div>';
   $('topTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>cval(b)-cval(a)).slice(0,4).map(tileHTML).join(''):none;
   $('recentTiles').innerHTML=cards.length?cards.slice().sort((a,b)=>(b.added||0)-(a.added||0)).slice(0,4).map(tileHTML).join(''):'';
   const n=cards.reduce((s,c)=>s+(c.qty||1),0);$('vsum').textContent=`${n} card${n===1?'':'s'} · ${money(total())}`}
-function setTab(t){if(selOn&&t!=='vault')selEnd();document.body.dataset.tab=t;save('cv.tab',t);document.querySelectorAll('.nav [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));window.scrollTo(0,0);topCheck();if(t==='home')setTimeout(renderChart,0)}
-function topCheck(){const b=$('toTop');if(b)b.classList.toggle('show',document.body.dataset.tab==='vault'&&window.scrollY>500)} // Card Vault only, once you are well down the list
+function setTab(t){if(t==='soon2')t='soon';if(selOn&&t!=='vault')selEnd();document.body.dataset.tab=t;save('cv.tab',t);document.querySelectorAll('.nav [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));window.scrollTo(0,0);topCheck();if(t==='home')setTimeout(renderChart,0);if(t==='albums'){albSid=null;albDraw();albLoad()}}
+/* ---------- Albums: one binder per set you have started; every card of the set in guide order, the ones you lack as a grey "?" ---------- */
+let albSid=null,albMode=load('cv.albview','binder'),albFilter='all',albBusy=null,albDir='';
+const albPage={},ALB=load('cv.alb',{}), // set id -> {t, n: name, s: series, d: release date, ids: every card number of the set, in order} — small (numbers only), kept a month
+  ALBC=['#1f5d8c','#8c2a22','#5a3d8a','#2f6b4a','#7a5a12','#35485e','#8a3566','#1f6f73'];
+function albOwned(){ // set id -> {sid, name, tot (from the card number, until the list is in), have: card number -> your row}
+  const m={};for(const c of cards){if(c.energy||!c.id||c.id.includes(':')||c.id.lastIndexOf('-')<1)continue; // (basic Energies are not numbered cards of a set list)
+    const sid=setOf(c.id),l=c.id.slice(sid.length+1),a=m[sid]||(m[sid]={sid,name:c.set||sid,tot:0,have:new Map()});
+    if(!a.have.has(l))a.have.set(l,c);const t=+String(c.number||'').split('/')[1];if(t>a.tot)a.tot=t}
+  return m}
+function albInfo(a){const m=ALB[a.sid],ids=m&&m.ids&&m.ids.length?m.ids:null;let have=a.have.size;if(ids){const all=new Set(ids);have=0;for(const l of a.have.keys())if(all.has(l))have++}
+  return {sid:a.sid,name:(m&&m.n)||a.name,serie:(m&&m.s)||'',date:(m&&m.d)||'',ids,total:ids?ids.length:Math.max(a.tot,have),have,own:a.have}}
+async function albFetch(sid){const d=await dex('/sets/'+encodeURIComponent(sid));if(!d||!Array.isArray(d.cards)||!d.cards.length)return false;
+  ALB[sid]={t:Date.now(),n:d.name||sid,s:(d.serie&&d.serie.name)||'',d:d.releaseDate||'',ids:d.cards.map(c=>String(c.localId))};save('cv.alb',ALB);return true}
+function albLoad(){ // fetch the lists that are missing or a month old; the page is drawn again when they are in
+  if(albBusy)return albBusy;const need=Object.keys(albOwned()).filter(sid=>!ALB[sid]||Date.now()-(ALB[sid].t||0)>30*864e5);if(!need.length)return Promise.resolve();
+  let i=0;const run=Promise.all([0,1,2,3].map(async()=>{while(i<need.length){const sid=need[i++];try{await albFetch(sid)}catch(e){}}})).catch(()=>{}).then(()=>{albBusy=null;if(document.body.dataset.tab==='albums')albDraw()});
+  albBusy=run;return run}
+function albPocket(a,l){if(l==null)return '<div class="pkc"><div class="pk none"></div><small></small></div>';const c=a.own.get(l);
+  return `<div class="pkc">${c?`<button type="button" class="pk own" data-u="${esc(c.uid)}" aria-label="${esc(c.name)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<span>${esc(c.name)}</span>`}</button>`:`<div class="pk miss" role="img" aria-label="Card ${esc(l)}, missing">?</div>`}<small>#${esc(l)}</small></div>`}
+function albDraw(){const v=$('albView');if(!v)return;const own=albOwned();if(albSid&&!own[albSid])albSid=null; // (its last card was removed)
+  if(!albSid){const list=Object.values(own).map(albInfo),G={};
+    if(!list.length){v.innerHTML='<div class="ahead"><h2>Albums</h2></div><div class="empty"><b>No albums yet</b>Scan a card to start one.</div>';return}
+    for(const a of list)(G[a.serie]||(G[a.serie]=[])).push(a);
+    const gs=Object.keys(G).map(k=>({k,arr:G[k].sort((x,y)=>(x.date||'9').localeCompare(y.date||'9')||x.name.localeCompare(y.name)),last:G[k].reduce((m,x)=>x.date>m?x.date:m,'')})).sort((x,y)=>(x.k?0:1)-(y.k?0:1)||y.last.localeCompare(x.last));
+    const have=list.reduce((t,a)=>t+a.have,0),tot=list.reduce((t,a)=>t+a.total,0),col=sid=>{let h=0;for(const ch of sid)h=(h*31+ch.charCodeAt(0))>>>0;return ALBC[h%ALBC.length]};
+    v.innerHTML=`<div class="ahead"><h2>Albums</h2><p class="muted">${list.length} set${list.length===1?'':'s'} started · ${have.toLocaleString()} of ${tot.toLocaleString()} cards</p></div>`+gs.map(g=>(g.k||gs.length>1?`<h3 class="aser">${esc(g.k||'Other sets')}</h3>`:'')+`<div class="agrid">${g.arr.map(a=>
+      `<button type="button" class="abook" data-s="${esc(a.sid)}" style="background:${col(a.sid)}"><span class="sp" aria-hidden="true"><i></i><i></i><i></i></span><span class="ab"><small>${esc(a.sid.toUpperCase())}</small><b>${esc(a.name)}</b><em>${a.have} / ${a.total||'?'}</em><span class="abar" aria-hidden="true"><span style="width:${a.total?Math.round(100*a.have/a.total):0}%"></span></span></span></button>`).join('')}</div>`).join('');return}
+  const a=albInfo(own[albSid]),pct=a.total?Math.round(100*a.have/a.total):0,sv=albMode==='scroll';
+  let h=`<div class="atop"><button type="button" class="ic" id="albBack" aria-label="Back to albums"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div class="at"><h2>${esc(a.name)}</h2><span>${a.have} of ${a.total||'?'} · ${pct}%</span></div><button type="button" class="sw" id="albSwitch">${sv?'Binder view':'Scroll view'}</button></div><div class="abar" aria-hidden="true"><span style="width:${pct}%"></span></div>`;
+  if(!a.ids)h+=albBusy?'<div class="empty"><b>Loading this set…</b></div>':'<div class="empty"><b>Couldn’t load this set’s card list</b>Check your connection.<br><br><button type="button" class="ghost" id="albRetry">Try again</button></div>';
+  else if(sv){const f=albFilter,ids=f==='have'?a.ids.filter(l=>a.own.has(l)):f==='missing'?a.ids.filter(l=>!a.own.has(l)):a.ids,seg=(id,t,n)=>`<button type="button" data-f="${id}"${f===id?' class="on" aria-pressed="true"':''}>${t} <i>${n}</i></button>`;
+    h+=`<div class="aseg">${seg('all','All',a.total)}${seg('have','Have',a.have)}${seg('missing','Missing',a.total-a.have)}</div><div class="pockets four">${ids.map(l=>albPocket(a,l)).join('')}</div>`}
+  else{const n=Math.ceil(a.ids.length/9),p=albPage[albSid]=Math.min(n,Math.max(1,albPage[albSid]||1)),ids=a.ids.slice((p-1)*9,p*9),chev=d=>`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+    const cells=ids.map(l=>albPocket(a,l));while(cells.length<9)cells.push(albPocket(a,null));
+    h+=`<div class="binder"><div class="rings" aria-hidden="true"><i></i><i></i><i></i></div><div class="pockets ${albDir}">${cells.join('')}</div></div>
+<div class="apager"><button type="button" id="albPrev"${p<=1?' disabled':''}>${chev('M15 5l-7 7 7 7')}Prev</button><div><b>Page ${p} of ${n}</b><small>#${esc(ids[0])}${ids.length>1?'–'+esc(ids[ids.length-1]):''}</small></div><button type="button" id="albNext"${p>=n?' disabled':''}>Next${chev('M9 5l7 7-7 7')}</button></div><p class="ahint">Swipe left or right to turn the page</p>`}
+  v.innerHTML=h;albFit()}
+function albTurn(d){const m=albSid&&ALB[albSid];if(!m||albMode==='scroll')return;const n=Math.ceil(m.ids.length/9),p0=albPage[albSid]||1,p=Math.min(n,Math.max(1,p0+d));if(p===p0)return;albPage[albSid]=p;albDir=d>0?'fwd':'back';albDraw();albDir=''}
+function albFit(){const b=document.querySelector('#albView .binder');if(!b)return;b.style.maxWidth=''; // the whole page of nine, its page buttons and the hint stay on screen above the bottom bar
+  const W=b.offsetWidth,free=window.innerHeight-document.querySelector('.nav').getBoundingClientRect().height-(b.getBoundingClientRect().top+window.scrollY)-121;
+  if((W-69)*88/63+108>free)b.style.maxWidth=Math.max(230,Math.floor((free-108)*63/88+69))+'px'}
+function topCheck(){const b=$('toTop');if(b)b.classList.toggle('show',/^(vault|albums)$/.test(document.body.dataset.tab)&&window.scrollY>500)} // Card Vault and an album's long list, once you are well down
 window.addEventListener('scroll',topCheck,{passive:true});
 function camMenu(){
   open(`<h3>Scan cards<button data-x aria-label="Close">×</button></h3>
@@ -2517,6 +2587,18 @@ document.querySelector('.nav').addEventListener('click',e=>{const b=e.target.clo
 $('homeLists').onclick=e=>{const a=e.target.closest('[data-all]');if(a){$('sort').value=a.dataset.all;renderList();return setTab('vault')}
   const b=e.target.closest('[data-u]');if(!b)return;const c=cards.find(x=>x.uid===b.dataset.u);if(c)formView(c,false)};
 $('refreshBtn').onclick=()=>refresh(false);
+$('albView').onclick=e=>{const t=e.target,b=t.closest('[data-s]');
+  if(b){albSid=b.dataset.s;albFilter='all';albDraw();window.scrollTo(0,0);if(!ALB[albSid])albLoad().then(()=>{});return}
+  if(t.closest('#albBack')){albSid=null;albDraw();window.scrollTo(0,0);return}
+  if(t.closest('#albSwitch')){albMode=albMode==='scroll'?'binder':'scroll';save('cv.albview',albMode);albDraw();window.scrollTo(0,0);return}
+  if(t.closest('#albPrev'))return albTurn(-1);if(t.closest('#albNext'))return albTurn(1);
+  if(t.closest('#albRetry')){albLoad();albDraw();return}
+  const f=t.closest('[data-f]');if(f){albFilter=f.dataset.f;albDraw();return}
+  const u=t.closest('[data-u]');if(u){const c=cards.find(x=>x.uid===u.dataset.u);if(c)formView(c,false)}};
+{let sx=0,sy=0,on=false;const v=$('albView'); // a sideways swipe on the binder page turns it
+  v.addEventListener('touchstart',e=>{on=!!e.target.closest('.binder')&&e.touches.length===1;if(on){sx=e.touches[0].clientX;sy=e.touches[0].clientY}},{passive:true});
+  v.addEventListener('touchend',e=>{if(!on)return;on=false;const c=e.changedTouches[0],dx=c.clientX-sx,dy=c.clientY-sy;if(Math.abs(dx)>48&&Math.abs(dx)>Math.abs(dy)*1.5)albTurn(dx<0?1:-1)},{passive:true});
+  window.addEventListener('resize',()=>{if(document.body.dataset.tab==='albums')albFit()})}
 $('filter').oninput=renderList;$('sort').onchange=renderList;
 $('toTop').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
 $('viewBtn').onclick=()=>{save('cv.view',load('cv.view','list')==='big'?'list':'big');renderList();fixPics()};
