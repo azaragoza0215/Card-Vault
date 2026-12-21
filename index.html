@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.48</small>
+        <small class="ver" id="ver">v0.0.49</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -300,7 +300,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.48'; // bump on every change
+const VERSION='v0.0.49'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -418,7 +418,7 @@ function albLoad(){ // fetch the lists that are missing or a month old; the page
   let i=0;const run=Promise.all([0,1,2,3].map(async()=>{while(i<need.length){const sid=need[i++];try{await albFetch(sid)}catch(e){}}})).catch(()=>{}).then(()=>{albBusy=null;if(document.body.dataset.tab==='albums')albDraw()});
   albBusy=run;return run}
 function albPocket(a,l){if(l==null)return '<div class="pkc"><div class="pk none"></div><small></small></div>';const c=a.own.get(l);
-  return `<div class="pkc">${c?`<button type="button" class="pk own${c.uid===albFlip?' in':''}" data-u="${esc(c.uid)}" aria-label="${esc(c.name)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<span>${esc(c.name)}</span>`}</button>`:`<div class="pk miss" data-l="${esc(l)}" role="img" aria-label="Card ${esc(l)}, missing">?</div>`}<small>#${esc(l)}</small></div>`}
+  return `<div class="pkc">${c?`<button type="button" class="pk own${c.uid===albFlip?' in':''}" data-u="${esc(c.uid)}" aria-label="${esc(c.name)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<span data-nopic="${esc(c.uid)}">${esc(c.name)}</span>`}</button>`:`<div class="pk miss" data-l="${esc(l)}" role="img" aria-label="Card ${esc(l)}, missing">?</div>`}<small>#${esc(l)}</small></div>`}
 function albDraw(){const v=$('albView');if(!v)return;const own=albOwned();if(albSid&&!own[albSid])albSid=null; // (its last card was removed)
   if(!albSid){const list=Object.values(own).map(albInfo),G={};
     if(!list.length){v.innerHTML='<div class="ahead"><h2>Albums</h2></div><div class="empty"><b>No albums yet</b>Scan a card to start one.</div>';return}
@@ -444,8 +444,10 @@ async function albAdd(sid,l){ // (unannounced) a double tap on a "?" puts one co
   try{m=await sets()}catch(e){}
   const pr=pricesOf(f),v=Object.keys(pr)[0]||(f.variants&&f.variants.holo?'holo':'normal'),off=(f.set&&f.set.cardCount&&f.set.cardCount.official)||(m&&m[sid]&&m[sid].total)||'';
   const c={uid:uid(),id,name:f.name,set:(f.set&&f.set.name)||(ALB[sid]&&ALB[sid].n)||sid,number:l+(off?'/'+off:''),img:f.image?f.image+'/low.webp':'',imgLarge:f.image?f.image+'/high.webp':'',variant:v,tcgId:tcgIdOf(f,v),qty:1,graded:null,rawPrice:rawFrom(pr,v),gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()};
-  const go=()=>{delete albAdding[id];if(cards.some(x=>x.id===id))return;cards.push(c);albFlip=c.uid;persist();renderAll();albFlip='';
-    if(c.rawPrice==null)rawFallback(c).then(rf=>{if(rf&&c.rawPrice==null&&cards.includes(c)){c.rawPrice=rf.p;c.rawSrc=rf.src;persist();renderAll()}}).catch(()=>{})};
+  let done=false;const fill=(!c.img||c.rawPrice==null)?pptFill(c).catch(()=>false).then(ch=>{done=true;return ch}):Promise.resolve(done=true).then(()=>false);
+  await Promise.race([fill,new Promise(r=>setTimeout(r,4000))]);
+  const go=()=>{delete albAdding[id];if(cards.some(x=>x.id===id))return;const late=!done;cards.push(c);albFlip=c.uid;persist();renderAll();albFlip='';
+    if(late)fill.then(ch=>{if(ch&&cards.includes(c)){persist();renderAll()}})};
   const e=q();if(e&&!matchMedia('(prefers-reduced-motion: reduce)').matches){e.classList.remove('busy');e.classList.add('out');setTimeout(go,150)}else go()}
 function albTurn(d){const m=albSid&&ALB[albSid];if(!m||albMode==='scroll')return;const n=Math.ceil(m.ids.length/9),p0=albPage[albSid]||1,p=Math.min(n,Math.max(1,p0+d));if(p===p0)return;albPage[albSid]=p;albDir=d>0?'fwd':'back';albDraw();albDir=''}
 function albFit(){const b=document.querySelector('#albView .binder');if(!b)return;b.style.maxWidth=''; // the whole page of nine, its page buttons and the hint stay on screen above the bottom bar
@@ -471,7 +473,7 @@ const keptKey=u=>u.replace(/^https:\/\/assets\.tcgdex\.net\//,'').replace(/\/low
 const isKept=u=>!!(u&&kept[keptKey(u)]);
 function picSrc(c){return picDown&&Date.now()-picDown<6e5&&isKept(c.img)?proxied(c.img,1):c.img} // TCGdex just failed: go straight to your own copy
 function bigSrc(c){ // the sharp picture for the large view (your own copy while TCGdex is down; the small one is the fallback)
-  if(c.energy){const R=ENREF[enKey(c.energy,c.pr)];return R?R.big||R.img:c.imgLarge||c.img}if(!isDex(c.img))return c.img;if(picDown&&Date.now()-picDown<6e5&&isKept(c.img))return proxied(c.img,1);
+  if(c.energy){const R=ENREF[enKey(c.energy,c.pr)];return R?R.big||R.img:c.imgLarge||c.img}if(!isDex(c.img))return c.imgLarge||c.img;if(picDown&&Date.now()-picDown<6e5&&isKept(c.img))return proxied(c.img,1);
   return isDex(c.imgLarge)?c.imgLarge:c.img.replace(/\/low\.webp$/,'/high.webp')}
 function keepStats(){const have=cards.filter(c=>isDex(c.img));return {n:have.filter(c=>isKept(c.img)).length,of:have.length}}
 function keepLine(){const k=keepStats();return `Picture backup: ${k.of?Math.round(k.n/k.of*100)+'% · ':''}${k.n} of ${k.of} card picture${k.of===1?'':'s'} kept in your cloud save${keepNote?' — '+keepNote:''}`}
@@ -489,7 +491,7 @@ async function picFor(c){ // ask TCGdex for the card's real picture address
   if(!c.id||c.energy)return null;try{const f=await dex('/cards/'+encodeURIComponent(c.id));if(f&&f.image)return f.image}catch(e){}return null}
 function fixPics(){
   document.querySelectorAll('[data-nopic]').forEach(el=>{const c=cards.find(x=>x.uid===el.dataset.nopic);if(!c||picTried[c.uid])return;picTried[c.uid]=1;
-    picFor(c).then(u=>{if(u){c.img=u+'/low.webp';c.imgLarge=u+'/high.webp';save(K.cards,cards);renderList()}})});
+    picQ=picQ.then(()=>picAny(c)).then(u=>{if(u&&!c.img&&cards.includes(c)){c.img=u.s;c.imgLarge=u.l;save(K.cards,cards);touch('main');renderAll()}}).catch(()=>{})});
 }
 document.addEventListener('error',e=>{const el=e.target;if(!(el instanceof HTMLImageElement))return;
   const step=el.dataset.step|0,noPic=()=>{const d=Object.assign(document.createElement('div'),{className:'ph'});if(!el.dataset.pic&&el.closest('#sres'))d.style.cssText='width:100%;height:auto;aspect-ratio:63/88';el.replaceWith(d)};
@@ -536,7 +538,9 @@ async function pptCard(c,ebay){ // Pokémon Price Tracker card record (through t
   const j=await r.json();let arr=Array.isArray(j.data)?j.data:(j.data?[j.data]:[]);
   const n=String(c.number).split('/')[0].replace(/^0+/,'').toLowerCase(), sn=(c.set||'').toLowerCase();
   const score=x=>{const xn=String(x.cardNumber??x.number??'').split('/')[0].replace(/^0+/,'').toLowerCase();const xs=String(x.setName??x.set?.name??x.set??'').toLowerCase();return (xn===n?2:0)+(xs&&(xs.includes(sn)||sn.includes(xs))?1:0)};
-  if(c.tcgId)return arr[0]||null;arr.sort((a,b)=>score(b)-score(a));return arr[0]&&score(arr[0])>=2?arr[0]:null;
+  const nm=norm(c.name||''),nameIs=x=>{const a=norm(String(x.name||''));return !!nm&&!!a&&(a===nm||a.startsWith(nm)||nm.startsWith(a))};
+  if(c.tcgId){const x=arr[0]||null;if(x)x._name=true;return x}
+  arr.sort((a,b)=>score(b)-score(a)||nameIs(b)-nameIs(a));const best=arr[0]&&score(arr[0])>=2&&(score(arr[0])>=3||nameIs(arr[0]))?arr[0]:null;if(best)best._name=nameIs(best);return best; // the number alone is not enough: the set or the name has to agree too (four Trainer Galleries each have a TG03)
 }
 async function graded(c){const best=await pptCard(c,true);if(!best)return null;const sbg=best.ebay?.salesByGrade||best.ebay?.grades||best.graded||{};return num(sbg[gradeKey(c.graded)])}
 const piCache={};
@@ -568,6 +572,21 @@ async function rawFallback(c){ // when TCGdex has no price: Pokémon Price Track
   if(!limited('ppt'))try{const b=await pptCard(c,false),m=b&&(b.prices?.market??b.prices?.low);if(m!=null)return {p:+m,src:'ppt'}}catch(e){if(codeOf(e)===429)markLimited('ppt')}
   return null;
 }
+function pptPic(b){const ok=u=>typeof u==='string'&&/^https:\/\//.test(u),s=[b.imageCdnUrl400,b.imageCdnUrl,b.imageUrl].find(ok),l=[b.imageCdnUrl800,b.imageCdnUrl].find(ok)||s;return s?{s,l}:null}
+async function pptFill(c){ // one Price Tracker lookup for what TCGdex lacks on this card: the raw price, the picture (Trainer Gallery cards have neither there), or both
+  if(limited('ppt'))return false;let b=null;try{b=await pptCard(c,false)}catch(e){if(codeOf(e)===429)markLimited('ppt');return false}
+  if(!b)return false;let ch=false;const m=b.prices?.market??b.prices?.low;
+  if(c.rawPrice==null&&m!=null){c.rawPrice=+m;c.rawSrc='ppt';ch=true}
+  if(!c.img&&b._name){const u=pptPic(b);if(u){c.img=u.s;c.imgLarge=u.l;ch=true}} // (only when the name matched too: never another card's picture)
+  return ch}
+function ownPic(cv){try{const t=document.createElement('canvas');t.width=300;t.height=Math.round(300*cv.height/cv.width);t.getContext('2d').drawImage(cv,0,0,t.width,t.height);return t.toDataURL('image/jpeg',.8)}catch(e){return ''}}
+const picNone=load('cv.nopic',{});let picQ=Promise.resolve(); // card id -> when neither source had a picture (asked again after a week); lookups go one at a time
+async function picAny(c){ // {s,l} picture addresses: TCGdex first, then Pokémon Price Tracker
+  if(!c.id||c.energy)return null;let f;try{f=await dex('/cards/'+encodeURIComponent(c.id))}catch(e){return null}
+  if(f&&f.image)return {s:f.image+'/low.webp',l:f.image+'/high.webp'};
+  if(limited('ppt')||(picNone[c.id]&&Date.now()-picNone[c.id]<7*864e5))return null;
+  let b=null;try{b=await pptCard(c,false)}catch(e){if(codeOf(e)===429)markLimited('ppt');return null}
+  const u=b&&b._name?pptPic(b):null;if(u)return u;picNone[c.id]=Date.now();save('cv.nopic',picNone);return null}
 
 let busy=false;
 async function refresh(silent){
@@ -1337,9 +1356,11 @@ async function pickCard(b){
   $('sres').innerHTML='<p class="muted">Loading card…</p>';
   let f=null;try{f=await dex('/cards/'+encodeURIComponent(b.id))}catch(e){}
   const pr=pricesOf(f),v0=Object.keys(pr)[0]||(f?.variants?.holo?'holo':'normal');
-  formView({uid:uid(),id:b.id,name:f?.name||b.name,set:f?.set?.name||b.setName,number:b.localId+(b.setTotal?'/'+b.setTotal:''),img:b.img,imgLarge:f?.image?f.image+'/high.webp':b.img,variant:v0,_prices:pr,tcgId:tcgIdOf(f,v0),qty:1,graded:null,rawPrice:rawFrom(pr,v0),gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()},true);
+  formView({uid:uid(),id:b.id,name:f?.name||b.name,set:f?.set?.name||b.setName,number:b.localId+(b.setTotal?'/'+b.setTotal:''),img:b.img||(f?.image?f.image+'/low.webp':''),imgLarge:f?.image?f.image+'/high.webp':b.img,variant:v0,_prices:pr,tcgId:tcgIdOf(f,v0),qty:1,graded:null,rawPrice:rawFrom(pr,v0),gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()},true);
   if(!f)toast('Couldn’t load prices for this card — you can set a manual value',4000);
-  if(draft&&draft.rawPrice==null){const d=draft;rawFallback(d).then(rf=>{if(rf&&draft===d&&d.rawPrice==null){d.rawPrice=rf.p;d.rawSrc=rf.src;renderPbox()}})}
+  if(draft&&(draft.rawPrice==null||!draft.img)){const d=draft,p0=d.rawPrice,shot=lastScan&&Date.now()-lastScan.t<5*60e3?lastScan.canvas:null;
+    pptFill(d).catch(()=>false).then(()=>{if(draft!==d)return;if(!d.img&&shot){const u=ownPic(shot);if(u){d.img=d.imgLarge=u;d.own=1}}
+      if(d.rawPrice!==p0)renderPbox();const ph=document.querySelector('#modal .pick .ph');if(ph&&d.img){const im=new Image();im.alt='';im.src=d.imgLarge||d.img;ph.replaceWith(im)}})}
 }
 function formView(c,isNew){
   draft=JSON.parse(JSON.stringify(c));
@@ -1403,7 +1424,7 @@ function readForm(){
 }
 async function saveDraft(){
   readForm();const isNew=draft._new;delete draft._new;const looked=draft.graded&&draft._gc?.[draft.graded.grader+' '+draft.graded.grade];delete draft._gc;
-  if(isNew&&lastScan&&Date.now()-lastScan.t<15*60e3){learn({id:draft.id,name:draft.name,localId:String(draft.number).split('/')[0],setName:draft.set,setTotal:String(draft.number).split('/')[1],img:draft.img},lastScan.fp,'scan',lastScan.canvas);lastScan=null}
+  if(isNew&&lastScan&&Date.now()-lastScan.t<15*60e3){learn({id:draft.id,name:draft.name,localId:String(draft.number).split('/')[0],setName:draft.set,setTotal:String(draft.number).split('/')[1],img:draft.own?'':draft.img},lastScan.fp,'scan',lastScan.canvas);lastScan=null}
   if(isNew)cards.push(draft);else{const i=cards.findIndex(c=>c.uid===draft.uid);if(i>-1)cards[i]=draft}
   const c=isNew?cards[cards.length-1]:cards.find(x=>x.uid===draft.uid);
   close();persist();renderAll();toast(isNew?'Added':'Saved');
