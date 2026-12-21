@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.51</small>
+        <small class="ver" id="ver">v0.0.52</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -300,7 +300,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.51'; // bump on every change
+const VERSION='v0.0.52'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -450,7 +450,7 @@ async function albAdd(id){ // (unannounced) a double tap on a "?" puts one copy 
   try{m=await sets()}catch(e){}
   const pr=pricesOf(f),v=Object.keys(pr)[0]||(f.variants&&f.variants.holo?'holo':'normal'),off=(f.set&&f.set.cardCount&&f.set.cardCount.official)||(m&&m[sid]&&m[sid].total)||'';
   const c={uid:uid(),id,name:f.name,set:(f.set&&f.set.name)||(ALB[sid]&&ALB[sid].n)||sid,number:l+(off?'/'+off:''),img:f.image?f.image+'/low.webp':'',imgLarge:f.image?f.image+'/high.webp':'',variant:v,tcgId:tcgIdOf(f,v),qty:1,graded:null,rawPrice:rawFrom(pr,v),gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()};
-  let done=false;const fill=(!c.img||c.rawPrice==null)?pptFill(c).catch(()=>false).then(ch=>{done=true;return ch}):Promise.resolve(done=true).then(()=>false);
+  let done=false;const fill=(!c.img||c.rawPrice==null)?extFill(c).catch(()=>false).then(ch=>{done=true;return ch}):Promise.resolve(done=true).then(()=>false);
   await Promise.race([fill,new Promise(r=>setTimeout(r,4000))]);
   const go=()=>{delete albAdding[id];if(cards.some(x=>x.id===id))return;const late=!done;cards.push(c);albFlip=c.uid;persist();renderAll();albFlip='';
     if(late)fill.then(ch=>{if(ch&&cards.includes(c)){persist();renderAll()}})};
@@ -498,7 +498,7 @@ async function picFor(c){ // ask TCGdex for the card's real picture address
 function fixPics(){
   document.querySelectorAll('[data-nopic]').forEach(el=>{const c=cards.find(x=>x.uid===el.dataset.nopic);if(!c||picTried[c.uid])return;picTried[c.uid]=1;
     picQ=picQ.then(async()=>{if(c.img||!cards.includes(c)||!c.id||c.energy)return;let f;try{f=await dex('/cards/'+encodeURIComponent(c.id))}catch(e){return}
-      let ch=false;if(f&&f.image){c.img=f.image+'/low.webp';c.imgLarge=f.image+'/high.webp';ch=true}else ch=await pptFill(c,true);
+      let ch=false;if(f&&f.image){c.img=f.image+'/low.webp';c.imgLarge=f.image+'/high.webp';ch=true}else ch=await extFill(c,true);
       if(ch&&cards.includes(c)){save(K.cards,cards);touch('main');renderAll()}}).catch(()=>{})});
 }
 document.addEventListener('error',e=>{const el=e.target;if(!(el instanceof HTMLImageElement))return;
@@ -598,6 +598,28 @@ async function pptReprice(c0){ // you opened this card or scanned it again: its 
   if(m!=null&&(c.rawPrice!==+m||c.rawSrc!=='ppt')){const prev=unit(c);c.rawPrice=+m;c.rawSrc='ppt';const now=unit(c);if(prev!=null&&now!=null&&prev!==now)c.prevUnit=prev;ch=true}
   if(!c.img&&b._name){const u=pptPic(b);if(u){c.img=u.s;c.imgLarge=u.l;ch=true}}
   c.updated=Date.now();persist();renderAll();return ch}
+/* TCGplayer's own pictures and prices for the galleries TCGdex has neither for — from tcgcsv.com's free daily mirror, through the Worker (v0.0.7+). One request = a whole gallery; no key, no credits.
+   Until the Worker has that route this simply isn't available and Price Tracker is used as before. */
+const TCGG={'swsh9tg':3020,'swsh10tg':3068,'swsh11tg':3172,'swsh12tg':17674,'swsh12.5gg':17689},tcgMem={},tcgBad={},tcgP={}; // card-database set -> TCGplayer's group number
+function tcgSet(sid){ // card number (lower case) -> {id, name, p: prices by printing}, or null when the mirror can't be reached; kept 12 hours (it changes once a day)
+  const g=TCGG[sid];if(!g)return Promise.resolve(null);const k='cv.tcg.'+sid,now=Date.now(),m=tcgMem[sid]||(tcgMem[sid]=load(k,null));
+  if(m&&now-m.t<12*3600e3)return Promise.resolve(m.c);if(tcgBad[sid]&&now-tcgBad[sid]<15*60e3)return Promise.resolve(m?m.c:null);
+  return tcgP[sid]||(tcgP[sid]=(async()=>{try{const r=await fetch(PPT_PROXY.replace(/\/+$/,'')+'/tcg/'+g);if(!r.ok)throw 0;const j=await r.json(),c={};
+      for(const x of j.cards||[]){const l=String(x.num||'').split('/')[0].toLowerCase();if(l)c[l]={id:x.id,name:x.name,p:x.prices||{}}}
+      if(!Object.keys(c).length)throw 0;tcgMem[sid]={t:Date.now(),c};save(k,tcgMem[sid]);return c}catch(e){tcgBad[sid]=Date.now();return m?m.c:null}finally{delete tcgP[sid]}})())}
+async function tcgFill(c){ // null: not a gallery card, or the mirror isn't available (use Price Tracker); else true/false = something changed
+  const sid=setOf(c.id||''),set=await tcgSet(sid);if(!set)return null;const x=set[String(c.id).slice(sid.length+1).toLowerCase()];if(!x)return false;
+  const vk=norm(String(c.variant||'')),ks=Object.keys(x.p),key=ks.find(k=>norm(k)===vk)||ks.find(k=>(vk==='holo'&&norm(k)==='holofoil')||(vk==='reverse'&&norm(k)==='reverseholofoil'))||ks[0],p=key?x.p[key]:null,m=p?(p.market??p.mid??p.low):null;
+  let ch=false;if(m!=null&&(c.rawPrice!==+m||c.rawSrc!=='tcg')){c.rawPrice=+m;c.rawSrc='tcg';ch=true}
+  if(x.id){if(!c.tcgId){c.tcgId=String(x.id);ch=true}if(!c.img){c.img=`https://tcgplayer-cdn.tcgplayer.com/product/${x.id}_in_400x400.jpg`;c.imgLarge=`https://tcgplayer-cdn.tcgplayer.com/product/${x.id}_in_800x800.jpg`;ch=true}}
+  return ch}
+async function extFill(c,auto){ // what TCGdex lacks for this card: the free TCGplayer mirror where it covers the set, else (or for whatever is still missing) Price Tracker
+  let ch=false;if(TCGG[setOf(c.id||'')]){ch=!!(await tcgFill(c));if(c.rawPrice!=null&&c.img)return ch}
+  return (await pptFill(c,auto))||ch}
+async function cardReprice(c0){ // you opened this card or scanned it again
+  if(c0&&TCGG[setOf(c0.id||'')]){const c=cards.find(x=>x.uid===c0.uid);if(c){const prev=unit(c),ch=await tcgFill(c);
+    if(ch){const now=unit(c);if(prev!=null&&now!=null&&prev!==now)c.prevUnit=prev;c.updated=Date.now();persist();renderAll()}if(ch!==null&&c.rawPrice!=null&&c.img)return !!ch}}
+  return pptReprice(c0)}
 const pptBack=()=>new Date(new Date().setUTCHours(24,0,0,0)).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 function ownPic(cv){try{const t=document.createElement('canvas');t.width=300;t.height=Math.round(300*cv.height/cv.width);t.getContext('2d').drawImage(cv,0,0,t.width,t.height);return t.toDataURL('image/jpeg',.8)}catch(e){return ''}}
 let picQ=Promise.resolve(); // rows without a picture are looked up one at a time
@@ -614,6 +636,7 @@ async function refresh(silent){
     for(const c of cards){if(c.energy)continue; // counted only
       const prev=unit(c);
       if(got[c.id]){const pr=pricesOf(got[c.id]);c._prices=pr;const p=rawFrom(pr,c.variant);if(p!=null)c.rawPrice=p;c.tcgId=c.tcgId||tcgIdOf(got[c.id],c.variant);const im=got[c.id].image;if(im&&c.img!==im+'/low.webp'){c.img=im+'/low.webp';c.imgLarge=im+'/high.webp'}}
+      if(TCGG[setOf(c.id||'')])await tcgFill(c); // (free: one request per gallery, at most twice a day)
       if(c.rawPrice==null)await pptFill(c,true); // (a Price Tracker price that is already there is only asked for again when you open the card or scan it again: every lookup costs credits)
       if(c.graded&&c.gradedPrice==null&&(!c.gUpdated||Date.now()-c.gUpdated>20*3600e3)){try{const g=await gradedPrice(c);c.gUpdated=Date.now();if(g.p!=null){c.gradedPrice=g.p;c.gSrc=g.src}else gerr=gerr||g.why}catch(e){gerr='Graded lookup failed'}}
       const now=unit(c);if(prev!=null&&now!=null&&prev!==now)c.prevUnit=prev;
@@ -1373,7 +1396,7 @@ async function pickCard(b){
   formView({uid:uid(),id:b.id,name:f?.name||b.name,set:f?.set?.name||b.setName,number:b.localId+(b.setTotal?'/'+b.setTotal:''),img:b.img||(f?.image?f.image+'/low.webp':''),imgLarge:f?.image?f.image+'/high.webp':b.img,variant:v0,_prices:pr,tcgId:tcgIdOf(f,v0),qty:1,graded:null,rawPrice:rawFrom(pr,v0),gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()},true);
   if(!f)toast('Couldn’t load prices for this card — you can set a manual value',4000);
   if(draft&&(draft.rawPrice==null||!draft.img)){const d=draft,p0=d.rawPrice,shot=lastScan&&Date.now()-lastScan.t<5*60e3?lastScan.canvas:null;if(!d.tcgId){const ex=cards.find(x=>x.id===d.id&&x.tcgId);if(ex)d.tcgId=ex.tcgId} // (a copy you already have knows Price Tracker's id: 1 credit instead of 2)
-    pptFill(d).catch(()=>false).then(()=>{if(d.rawSrc==='ppt'&&d.rawPrice!=null){let n=0;for(const x of cards)if(x.id===d.id&&!x.energy&&(x.rawSrc==='ppt'||x.rawPrice==null)){if(x.rawPrice!==d.rawPrice){const pv=unit(x);x.rawPrice=d.rawPrice;x.rawSrc='ppt';if(pv!=null&&unit(x)!==pv)x.prevUnit=pv;n++}x.tcgId=x.tcgId||d.tcgId;if(!x.img&&d.img&&!d.own){x.img=d.img;x.imgLarge=d.imgLarge;n++}x.updated=Date.now()}if(n){persist();renderAll()}}
+    extFill(d).catch(()=>false).then(()=>{if((d.rawSrc==='ppt'||d.rawSrc==='tcg')&&d.rawPrice!=null){let n=0;for(const x of cards)if(x.id===d.id&&!x.energy&&(x.rawSrc==='ppt'||x.rawSrc==='tcg'||x.rawPrice==null)){if(x.rawPrice!==d.rawPrice){const pv=unit(x);x.rawPrice=d.rawPrice;x.rawSrc=d.rawSrc;if(pv!=null&&unit(x)!==pv)x.prevUnit=pv;n++}x.tcgId=x.tcgId||d.tcgId;if(!x.img&&d.img&&!d.own){x.img=d.img;x.imgLarge=d.imgLarge;n++}x.updated=Date.now()}if(n){persist();renderAll()}}
       if(draft!==d)return;if(!d.img&&shot){const u=ownPic(shot);if(u){d.img=d.imgLarge=u;d.own=1}}
       if(d.rawPrice!==p0)renderPbox();const ph=document.querySelector('#modal .pick .ph');if(ph&&d.img){const im=new Image();im.alt='';im.src=d.imgLarge||d.img;ph.replaceWith(im)}})}
 }
@@ -1400,7 +1423,7 @@ function formView(c,isNew){
   draft._new=isNew;draft._gc={};
   if(draft.graded&&draft.gradedPrice!=null)draft._gc[draft.graded.grader+' '+draft.graded.grade]={st:'ok',p:draft.gradedPrice};
   renderPbox();if(draft.graded)lookupGraded();
-  if(!isNew){const row=cards.find(x=>x.uid===draft.uid),d=draft;if(row&&!row.energy&&(row.rawSrc==='ppt'||row.rawPrice==null||!row.img))pptReprice(row).then(()=>{const r=cards.find(x=>x.uid===d.uid);if(!r||draft!==d)return;
+  if(!isNew){const row=cards.find(x=>x.uid===draft.uid),d=draft;if(row&&!row.energy&&(row.rawSrc==='ppt'||row.rawSrc==='tcg'||row.rawPrice==null||!row.img))cardReprice(row).then(()=>{const r=cards.find(x=>x.uid===d.uid);if(!r||draft!==d)return;
       d.rawPrice=r.rawPrice;d.rawSrc=r.rawSrc;d.updated=r.updated;d.tcgId=r.tcgId;if(!d.img&&r.img){d.img=r.img;d.imgLarge=r.imgLarge;const ph=document.querySelector('#modal .pick .ph');if(ph){const im=new Image();im.alt='';im.src=d.imgLarge||d.img;ph.replaceWith(im)}}renderPbox()}).catch(()=>{})}
   // older cards may not have their printings' prices yet: fetch them in the background
   if(!Object.keys(draft._prices||{}).length&&draft.id&&!draft.energy){const id=draft.uid;dex('/cards/'+encodeURIComponent(draft.id)).then(f=>{const pr=pricesOf(f);
@@ -2494,7 +2517,7 @@ async function trayAdd(){
       continue}
     if(x.price===undefined||x.variant===undefined){try{const fu=await dex('/cards/'+encodeURIComponent(x.id)),pr=pricesOf(fu);x.variant=Object.keys(pr)[0]||(fu?.variants?.holo?'holo':'normal');x.price=rawFrom(pr,x.variant);x.tcgId=tcgIdOf(fu,x.variant);x.imgLarge=fu?.image?fu.image+'/high.webp':''}catch(e){x.variant=x.variant||'normal'}}
     const have=cards.find(c=>c.id===x.id&&c.variant===x.variant&&!c.graded);
-    if(have){have.qty=(have.qty||1)+(x.qty||1);have.updated=Date.now();if(have.rawSrc==='ppt')setTimeout(()=>pptReprice(have).catch(()=>{}),0)}
+    if(have){have.qty=(have.qty||1)+(x.qty||1);have.updated=Date.now();if(have.rawSrc==='ppt'||have.rawSrc==='tcg')setTimeout(()=>cardReprice(have).catch(()=>{}),0)}
     else cards.push({uid:uid(),id:x.id,name:x.name,set:x.set,number:x.number,img:x.img,imgLarge:x.imgLarge||x.img,variant:x.variant,tcgId:x.tcgId,qty:x.qty||1,graded:null,rawPrice:x.price??null,gradedPrice:null,manual:null,added:Date.now(),updated:Date.now()});
     n+=x.qty||1}
   tray=tray.filter(x=>x.pick);saveTray();persist();close();renderAll();toast(`Added ${n} card${n>1?'s':''} to your collection${tray.length?` · ${tray.length} still need a printing picked`:''}`);
