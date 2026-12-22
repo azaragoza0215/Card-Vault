@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.52</small>
+        <small class="ver" id="ver">v0.0.53</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -126,6 +126,7 @@ body:not([data-tab="albums"]) #albView{display:none}body[data-tab="albums"] .her
 .pockets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px}.binder .pockets{flex:1;min-width:0;padding:14px 12px}
 .pockets.four{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 8px;margin-top:12px}
 .pkc{display:flex;flex-direction:column;gap:4px;align-items:center;min-width:0}.pkc small{min-height:14px;font-size:11px;font-weight:600;line-height:14px;color:var(--mute)}
+.pkl{align-self:stretch;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 3px;padding:0 1px;min-height:14px;min-width:0}.pkl b{margin-left:auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:800;line-height:14px;color:var(--ink)}.pkl b.hi{color:light-dark(#8a5f00,var(--gold))}
 .pk{width:100%;aspect-ratio:63/88;box-sizing:border-box;border-radius:7px;min-height:0;padding:0}
 .pk.own{display:block;border:0;background:var(--line);overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,.3)}.pk.own img,.pk.own .ph{width:100%;height:100%;object-fit:cover;display:block}
 .pk.own span{display:grid;place-items:center;height:100%;padding:4px;font-size:11px;font-weight:700;color:var(--ink);text-align:center;overflow-wrap:anywhere}
@@ -300,7 +301,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.52'; // bump on every change
+const VERSION='v0.0.53'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -423,8 +424,9 @@ function albLoad(){ // fetch the lists that are missing or a month old; the page
   if(albBusy)return albBusy;const need=[...new Set(Object.keys(albOwned()).flatMap(a=>[a,...(ALBKIDS[a]||[])]))].filter(sid=>!ALB[sid]||Date.now()-(ALB[sid].t||0)>30*864e5);if(!need.length)return Promise.resolve();
   let i=0;const run=Promise.all([0,1,2,3].map(async()=>{while(i<need.length){const sid=need[i++];try{await albFetch(sid)}catch(e){}}})).catch(()=>{}).then(()=>{albBusy=null;if(document.body.dataset.tab==='albums')albDraw()});
   albBusy=run;return run}
-function albPocket(a,id){if(id==null)return '<div class="pkc"><div class="pk none"></div><small></small></div>';const c=a.own.get(id),l=albL(id);
-  return `<div class="pkc">${c?`<button type="button" class="pk own${c.uid===albFlip?' in':''}" data-u="${esc(c.uid)}" aria-label="${esc(c.name)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<span data-nopic="${esc(c.uid)}">${esc(c.name)}</span>`}</button>`:`<div class="pk miss" data-c="${esc(id)}" role="img" aria-label="Card ${esc(l)}, missing">?</div>`}<small>#${esc(l)}</small></div>`}
+const ALBHI=25; // a card worth this much or more has its price in gold
+function albPocket(a,id){if(id==null)return '<div class="pkc"><div class="pk none"></div><div class="pkl"></div></div>';const c=a.own.get(id),l=albL(id),u=c?unit(c):null;
+  return `<div class="pkc">${c?`<button type="button" class="pk own${c.uid===albFlip?' in':''}" data-u="${esc(c.uid)}" aria-label="${esc(c.name)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<span data-nopic="${esc(c.uid)}">${esc(c.name)}</span>`}</button>`:`<div class="pk miss" data-c="${esc(id)}" role="img" aria-label="Card ${esc(l)}, missing">?</div>`}<div class="pkl"><small>${/^\d+$/.test(l)?'#':''}${esc(l)}</small>${u!=null?`<b${u>=ALBHI?' class="hi"':''}>${money(u)}</b>`:''}</div></div>`}
 function albDraw(){const v=$('albView');if(!v)return;const own=albOwned();if(albSid&&!own[albSid])albSid=null; // (its last card was removed)
   if(!albSid){const list=Object.values(own).map(albInfo),G={};
     if(!list.length){v.innerHTML='<div class="ahead"><h2>Albums</h2></div><div class="empty"><b>No albums yet</b>Scan a card to start one.</div>';return}
@@ -441,7 +443,7 @@ function albDraw(){const v=$('albView');if(!v)return;const own=albOwned();if(alb
   else{const n=Math.ceil(a.ids.length/9),p=albPage[albSid]=Math.min(n,Math.max(1,albPage[albSid]||1)),ids=a.ids.slice((p-1)*9,p*9),chev=d=>`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
     const cells=ids.map(l=>albPocket(a,l));while(cells.length<9)cells.push(albPocket(a,null));
     h+=`<div class="binder"><div class="rings" aria-hidden="true"><i></i><i></i><i></i></div><div class="pockets ${albDir}">${cells.join('')}</div></div>
-<div class="apager"><button type="button" id="albPrev"${p<=1?' disabled':''}>${chev('M15 5l-7 7 7 7')}Prev</button><div><b>Page ${p} of ${n}</b><small>#${esc(albL(ids[0]))}${ids.length>1?'–'+esc(albL(ids[ids.length-1])):''}</small></div><button type="button" id="albNext"${p>=n?' disabled':''}>Next${chev('M9 5l7 7-7 7')}</button></div><p class="ahint">Swipe left or right to turn the page</p>`}
+<div class="apager"><button type="button" id="albPrev"${p<=1?' disabled':''}>${chev('M15 5l-7 7 7 7')}Prev</button><div><b>Page ${p} of ${n}</b><small>#${esc(albL(ids[0]))}${ids.length>1?'–'+esc(albL(ids[ids.length-1])):''}${(t=>t>0?' · '+money(t):'')(ids.reduce((t,id)=>{const c=a.own.get(id),u=c?unit(c):null;return t+(u||0)},0))}</small></div><button type="button" id="albNext"${p>=n?' disabled':''}>Next${chev('M9 5l7 7-7 7')}</button></div><p class="ahint">Swipe left or right to turn the page</p>`}
   v.innerHTML=h;albFit()}
 async function albAdd(id){ // (unannounced) a double tap on a "?" puts one copy of that card in the collection and turns the pocket over to its picture
   const sid=setOf(id),l=id.slice(sid.length+1),q=()=>[...document.querySelectorAll('#albView .pk.miss')].find(e=>e.dataset.c===id);if(albAdding[id]||cards.some(c=>c.id===id))return;albAdding[id]=1;{const e=q();if(e)e.classList.add('busy')}
@@ -458,7 +460,8 @@ async function albAdd(id){ // (unannounced) a double tap on a "?" puts one copy 
 function albTurn(d){const ids=albSid&&albIds(albSid);if(!ids||albMode==='scroll')return;const n=Math.ceil(ids.length/9),p0=albPage[albSid]||1,p=Math.min(n,Math.max(1,p0+d));if(p===p0)return;albPage[albSid]=p;albDir=d>0?'fwd':'back';albDraw();albDir=''}
 function albFit(){const b=document.querySelector('#albView .binder');if(!b)return;b.style.maxWidth=''; // the whole page of nine, its page buttons and the hint stay on screen above the bottom bar
   const W=b.offsetWidth,free=window.innerHeight-document.querySelector('.nav').getBoundingClientRect().height-(b.getBoundingClientRect().top+window.scrollY)-121;
-  if((W-69)*88/63+108>free)b.style.maxWidth=Math.max(230,Math.floor((free-108)*63/88+69))+'px'}
+  if((W-69)*88/63+108>free)b.style.maxWidth=Math.max(230,Math.floor((free-108)*63/88+69))+'px';
+  for(let i=0;i<3;i++){const over=b.offsetHeight-free;if(over<=1||b.offsetWidth<=230)break;b.style.maxWidth=Math.max(230,b.offsetWidth-Math.ceil(over*63/88)-1)+'px'}} // (a price that had to drop under its number makes the rows taller than the sum above assumes)
 function topCheck(){const b=$('toTop');if(b)b.classList.toggle('show',/^(vault|albums)$/.test(document.body.dataset.tab)&&window.scrollY>500)} // Card Vault and an album's long list, once you are well down
 window.addEventListener('scroll',topCheck,{passive:true});
 function camMenu(){
