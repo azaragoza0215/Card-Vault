@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.54</small>
+        <small class="ver" id="ver">v0.0.55</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -301,7 +301,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.54'; // bump on every change
+const VERSION='v0.0.55'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -1518,6 +1518,11 @@ function settingsView(){
     <p class="note" style="margin:0">${SAMPLE.length} test cards to try the app with. They count toward your total while they're in your collection.</p>
     ${sampleCount()?`<button type="button" class="ghost" id="sampleOff">Remove sample cards (${sampleCount()})</button>`:`<button type="button" class="ghost" id="sample">Add sample cards</button>`}
   </div>
+  <div class="f" style="margin-top:18px">
+    <b>App version</b>
+    <p class="note" id="verLine" style="margin:0">${esc(verLine())}</p>
+    <button type="button" class="ghost" id="verBtn">Check for update</button>
+  </div>
   <div class="f" style="margin:18px 0 26px">
     <b>Start over</b>
     <p class="note" style="margin:0">Removes every card, your value history, the scan tray and what the scanner has learned${load('cv.vaultPass','')?' — on this device and in your cloud save, so your other devices empty the next time they open':''}. A backup file is saved first. ${load('cv.vaultPass','')?'Your cloud passcode and the card picture index stay.':'The card picture index stays.'}</p>
@@ -2702,6 +2707,7 @@ $('modal').addEventListener('click',e=>{
   if(e.target.id==='modal'||e.target.closest('[data-x]'))return close();
   if(e.target.closest('#snap')){close();return startCam(false)}
   if(e.target.id==='manualAdd')return addView();
+  if(e.target.id==='verBtn'){updateCheck(true);return}
   if(e.target.closest('#fast')){close();return startCam(true)}
   if(e.target.id==='opentray')return trayView();
   const tq=e.target.closest('[data-tq]');if(tq){const x=tray.find(t=>t.tid===tq.dataset.tq);if(x){x.qty=(x.qty||1)+ +tq.dataset.d;if(x.qty<1)tray=tray.filter(t=>t!==x);saveTray();trayView()}return}
@@ -2769,6 +2775,22 @@ $('modal').addEventListener('input',e=>{if((e.target.id==='fq'||e.target.id==='f
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(stream||$('camv').classList.contains('open'))stopCam();else close()}});
 const ro=new ResizeObserver(()=>renderChart());ro.observe($('chart'));
 
+/* ---------- Staying on the newest version. GitHub lets a browser keep this page for 10 minutes, so right after an update the phone can still open the copy it has, even after the app was closed.
+   On opening (and when you come back to it after a while) the app asks for a fresh copy of itself; if that one is newer it loads it, under a new address so the kept copy isn't used. ---------- */
+let verSeen='',verAt=0,verBusy=false,verErr='',verHeld=false;
+const verNum=v=>String(v||'').replace(/^v/,'').split('.').map(n=>+n||0),verNewer=(a,b)=>{const x=verNum(a),y=verNum(b);for(let i=0;i<3;i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0);return false};
+function verLine(){const t=verAt?new Date(verAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'';
+  return `You have ${VERSION}.`+(verBusy?' Checking…':verErr?` Couldn’t check just now (${verErr}).`:!verSeen?'':verNewer(verSeen,VERSION)?(verTried()===verSeen||verHeld?` ${verSeen} is out — tap Check for update to load it.`:` ${verSeen} is out — loading it…`):` That is the newest (checked ${t}).`)}
+function verTried(){try{return sessionStorage.getItem('cv.uptry')||''}catch(e){return ''}}
+function verDraw(){const p=$('verLine');if(p)p.textContent=verLine()}
+async function updateCheck(manual){ // manual: the button in Settings. Otherwise it only loads the new version while nothing is open that a reload would lose (a card form, the camera)
+  if(verBusy)return;verBusy=true;verErr='';verDraw();
+  try{const r=await fetch(location.pathname+'?fresh='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);const m=(await r.text()).match(/const VERSION='(v[\d.]+)'/);if(!m)throw new Error('no version found');verSeen=m[1];verAt=Date.now()}
+  catch(e){verErr=String(e&&e.message||e).slice(0,40)}
+  verBusy=false;verDraw();if(!verSeen||!verNewer(verSeen,VERSION))return;
+  if(!manual&&(verTried()===verSeen||$('modal').classList.contains('open')||$('camv').classList.contains('open'))){verHeld=true;verDraw();return} // (never twice for the same version by itself: no reload loops)
+  try{sessionStorage.setItem('cv.uptry',verSeen)}catch(e){}
+  location.replace(location.pathname+'?v='+encodeURIComponent(verSeen)+'&t='+Date.now())}
 markOldSamples();
 setTimeout(idxResume,6000);
 let enPackNew=false; // the app carries a picture pack inside it (energy-pictures.json, next to the page): taken in by itself, once per pack — nothing to import
@@ -2778,8 +2800,11 @@ enLoaded=enDB.get('refs').then(v=>{if(v&&typeof v==='object'&&Object.keys(v).len
 enLoaded.then(()=>{if(enPackNew)enCloudPush().catch(()=>{})});
 setTimeout(()=>{enLoaded.catch(()=>{}).then(()=>{if(cards.some(c=>c.energy)||tray.some(t=>t.energy))energyRefs()})},4000); // Energies saved with your own photo get their official picture
 $('ver').textContent=VERSION;
+try{if(/[?&](v|fresh)=/.test(location.search))history.replaceState(history.state,'',location.pathname)}catch(e){} // (the address it was fetched fresh under: tidy it away)
 setTab(load('cv.tab','home'));
 renderAll();
+setTimeout(()=>updateCheck(false),1200);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-verAt>15*60e3)updateCheck(false)});
 // Sync first, then refresh prices: a start-up price refresh on a device that is behind must not make it overwrite the newer cloud copy
 Promise.race([syncNow(),new Promise(r=>setTimeout(r,8000))]).then(()=>{const last=load(K.last,0);if(cards.length&&Date.now()-last>6*3600e3)refresh(true)});
 }
