@@ -52,7 +52,7 @@ input,select{min-height:44px;font-size:16px;border:1px solid var(--line);border-
           <button id="refreshBtn" aria-label="Refresh prices">↻ Prices</button>
           <button id="setBtn" aria-label="Settings">⚙</button>
         </div>
-        <small class="ver" id="ver">v0.0.53</small>
+        <small class="ver" id="ver">v0.0.54</small>
       </div>
     </div>
     <div class="total homeOnly">
@@ -126,7 +126,7 @@ body:not([data-tab="albums"]) #albView{display:none}body[data-tab="albums"] .her
 .pockets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px}.binder .pockets{flex:1;min-width:0;padding:14px 12px}
 .pockets.four{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 8px;margin-top:12px}
 .pkc{display:flex;flex-direction:column;gap:4px;align-items:center;min-width:0}.pkc small{min-height:14px;font-size:11px;font-weight:600;line-height:14px;color:var(--mute)}
-.pkl{align-self:stretch;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 3px;padding:0 1px;min-height:14px;min-width:0}.pkl b{margin-left:auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:800;line-height:14px;color:var(--ink)}.pkl b.hi{color:light-dark(#8a5f00,var(--gold))}
+.pkl{align-self:stretch;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 3px;padding:0 1px;min-height:14px;min-width:0}.pkl b{margin-left:auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:800;line-height:14px;color:var(--ink)}.pkl b.hi{color:light-dark(#8a5f00,var(--gold))}.pkl b i{font-style:normal;font-weight:400;margin-right:2px}
 .pk{width:100%;aspect-ratio:63/88;box-sizing:border-box;border-radius:7px;min-height:0;padding:0}
 .pk.own{display:block;border:0;background:var(--line);overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,.3)}.pk.own img,.pk.own .ph{width:100%;height:100%;object-fit:cover;display:block}
 .pk.own span{display:grid;place-items:center;height:100%;padding:4px;font-size:11px;font-weight:700;color:var(--ink);text-align:center;overflow-wrap:anywhere}
@@ -301,7 +301,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:
 
 <script>
 {
-const VERSION='v0.0.53'; // bump on every change
+const VERSION='v0.0.54'; // bump on every change
 const TCGDEX='https://api.tcgdex.net/v2/en', PPT='https://www.pokemonpricetracker.com/api/v2',
   // Cloudflare Worker that adds the Price Tracker key (key lives in the Worker, not here)
   PPT_PROXY='https://card-vault-proxy.azaragoza0215.workers.dev';
@@ -424,9 +424,13 @@ function albLoad(){ // fetch the lists that are missing or a month old; the page
   if(albBusy)return albBusy;const need=[...new Set(Object.keys(albOwned()).flatMap(a=>[a,...(ALBKIDS[a]||[])]))].filter(sid=>!ALB[sid]||Date.now()-(ALB[sid].t||0)>30*864e5);if(!need.length)return Promise.resolve();
   let i=0;const run=Promise.all([0,1,2,3].map(async()=>{while(i<need.length){const sid=need[i++];try{await albFetch(sid)}catch(e){}}})).catch(()=>{}).then(()=>{albBusy=null;if(document.body.dataset.tab==='albums')albDraw()});
   albBusy=run;return run}
-const ALBHI=25; // a card worth this much or more has its price in gold
-function albPocket(a,id){if(id==null)return '<div class="pkc"><div class="pk none"></div><div class="pkl"></div></div>';const c=a.own.get(id),l=albL(id),u=c?unit(c):null;
-  return `<div class="pkc">${c?`<button type="button" class="pk own${c.uid===albFlip?' in':''}" data-u="${esc(c.uid)}" aria-label="${esc(c.name)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<span data-nopic="${esc(c.uid)}">${esc(c.name)}</span>`}</button>`:`<div class="pk miss" data-c="${esc(id)}" role="img" aria-label="Card ${esc(l)}, missing">?</div>`}<div class="pkl"><small>${/^\d+$/.test(l)?'#':''}${esc(l)}</small>${u!=null?`<b${u>=ALBHI?' class="hi"':''}>${money(u)}</b>`:''}</div></div>`}
+const ALBHI=25, // a card worth this much or more has its price in gold
+  ALBMEDAL=['','🥇','🥈','🥉'],ALBPLACE=['','Highest','Second highest','Third highest'];
+function albTop(a){ // the three dearest cards you have in this album (albums only): card id -> 1, 2, 3 — worked out on every draw, so it moves as cards are added
+  const inAlb=a.ids?new Set(a.ids):null,arr=[];for(const [id,c] of a.own){const u=unit(c);if(u!=null&&u>0&&(!inAlb||inAlb.has(id)))arr.push([id,u])}
+  arr.sort((x,y)=>y[1]-x[1]);return new Map(arr.slice(0,3).map((x,i)=>[x[0],i+1]))}
+function albPocket(a,id){if(id==null)return '<div class="pkc"><div class="pk none"></div><div class="pkl"></div></div>';const c=a.own.get(id),l=albL(id),u=c?unit(c):null,md=(c&&a.top&&a.top.get(id))||0;
+  return `<div class="pkc">${c?`<button type="button" class="pk own${c.uid===albFlip?' in':''}" data-u="${esc(c.uid)}" aria-label="${esc(c.name)}">${c.img?`<img src="${esc(picSrc(c))}" alt="" loading="lazy" data-pic="${esc(c.uid)}">`:`<span data-nopic="${esc(c.uid)}">${esc(c.name)}</span>`}</button>`:`<div class="pk miss" data-c="${esc(id)}" role="img" aria-label="Card ${esc(l)}, missing">?</div>`}<div class="pkl"><small>${/^\d+$/.test(l)?'#':''}${esc(l)}</small>${u!=null?`<b${u>=ALBHI?' class="hi"':''}>${md?`<i role="img" aria-label="${ALBPLACE[md]} price in this album">${ALBMEDAL[md]}</i>`:''}${money(u)}</b>`:''}</div></div>`}
 function albDraw(){const v=$('albView');if(!v)return;const own=albOwned();if(albSid&&!own[albSid])albSid=null; // (its last card was removed)
   if(!albSid){const list=Object.values(own).map(albInfo),G={};
     if(!list.length){v.innerHTML='<div class="ahead"><h2>Albums</h2></div><div class="empty"><b>No albums yet</b>Scan a card to start one.</div>';return}
@@ -435,7 +439,7 @@ function albDraw(){const v=$('albView');if(!v)return;const own=albOwned();if(alb
     const have=list.reduce((t,a)=>t+a.have,0),tot=list.reduce((t,a)=>t+a.total,0),col=sid=>{let h=0;for(const ch of sid)h=(h*31+ch.charCodeAt(0))>>>0;return ALBC[h%ALBC.length]};
     v.innerHTML=`<div class="ahead"><h2>Albums</h2><p class="muted">${list.length} set${list.length===1?'':'s'} started · ${have.toLocaleString()} of ${tot.toLocaleString()} cards</p></div>`+gs.map(g=>(g.k||gs.length>1?`<h3 class="aser">${esc(g.k||'Other sets')}</h3>`:'')+`<div class="agrid">${g.arr.map(a=>
       `<button type="button" class="abook" data-s="${esc(a.sid)}" style="background:${col(a.sid)}"><span class="sp" aria-hidden="true"><i></i><i></i><i></i></span><span class="ab"><small>${esc(a.sid.toUpperCase())}</small><b>${esc(a.name)}</b><em>${a.have} / ${a.total||'?'}</em><span class="abar" aria-hidden="true"><span style="width:${a.total?Math.round(100*a.have/a.total):0}%"></span></span></span></button>`).join('')}</div>`).join('');return}
-  const a=albInfo(own[albSid]),pct=a.total?Math.round(100*a.have/a.total):0,sv=albMode==='scroll';
+  const a=albInfo(own[albSid]),pct=a.total?Math.round(100*a.have/a.total):0,sv=albMode==='scroll';a.top=albTop(a);
   let h=`<div class="atop"><button type="button" class="ic" id="albBack" aria-label="Back to albums"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div class="at"><h2>${esc(a.name)}</h2><span>${a.have} of ${a.total||'?'} · ${pct}%</span></div><button type="button" class="sw" id="albSwitch">${sv?'Binder view':'Scroll view'}</button></div><div class="abar" aria-hidden="true"><span style="width:${pct}%"></span></div>`;
   if(!a.ids)h+=albBusy?'<div class="empty"><b>Loading this set…</b></div>':'<div class="empty"><b>Couldn’t load this set’s card list</b>Check your connection.<br><br><button type="button" class="ghost" id="albRetry">Try again</button></div>';
   else if(sv){const f=albFilter,ids=f==='have'?a.ids.filter(l=>a.own.has(l)):f==='missing'?a.ids.filter(l=>!a.own.has(l)):a.ids,seg=(id,t,n)=>`<button type="button" data-f="${id}"${f===id?' class="on" aria-pressed="true"':''}>${t} <i>${n}</i></button>`;
